@@ -2,11 +2,21 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use opplock_core::{AppConfig, PacingMode};
 use opplock_engine::{EngineHandle, EngineOptions};
+
+/// Serializes the timing-sensitive tests so two engines never contend for CPU in parallel.
+static TIMING_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_timing_test() -> std::sync::MutexGuard<'static, ()> {
+    TIMING_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn temp_state_dir(tag: &str) -> PathBuf {
     let dir =
@@ -18,6 +28,7 @@ fn temp_state_dir(tag: &str) -> PathBuf {
 
 #[test]
 fn synthetic_250hz_ultra_pacing_meets_zero_drops_and_sub_500us_p999() {
+    let _guard = lock_timing_test();
     let dir = temp_state_dir("pacing_250hz");
     let cfg = AppConfig::default();
 
@@ -81,6 +92,7 @@ fn synthetic_250hz_ultra_pacing_meets_zero_drops_and_sub_500us_p999() {
 
 #[test]
 fn live_hz_and_pacing_mode_switching_without_restart() {
+    let _guard = lock_timing_test();
     let dir = temp_state_dir("live_switch");
     let mut cfg = AppConfig::default();
 

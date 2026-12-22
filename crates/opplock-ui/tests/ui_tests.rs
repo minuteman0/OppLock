@@ -11,7 +11,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use opplock_core::{AppConfig, ThemeMode};
+use opplock_core::{AppConfig, CarKind, ThemeMode};
 use opplock_engine::{EngineHandle, EngineOptions, FixedStr, ForzaTitle, UiSnapshot};
 use opplock_ui::theme::apply_theme;
 use opplock_ui::widgets::{about, controls, header, settings};
@@ -26,6 +26,11 @@ fn config_modes_compile_into_active_config() {
     assert_eq!(state.config.udp_port, 20777);
     assert!(state.config.auto_car_adjust);
     assert!(!state.config.carx_override);
+    assert_eq!(state.config.tuning.counter_gain, 54.0);
+    assert_eq!(state.config.tuning.gyro, 0.375);
+    assert_eq!(state.config.tuning.steer_curve, 2.0);
+    assert_eq!(state.config.tuning.reaction, 0.5);
+    assert_eq!(state.config.tuning.min_speed, 10.0);
 
     let snap = UiSnapshot {
         physical_pad_cloaked: true,
@@ -37,6 +42,11 @@ fn config_modes_compile_into_active_config() {
     assert!(!active.carx_override());
     assert!(!active.trigger_haptics_enabled);
     assert_eq!(active.trigger_haptics_scale, 0.0);
+    assert_eq!(active.game_dz_frac, 0.25);
+    assert_eq!(active.car_rwd, 45.0);
+    assert_eq!(active.car_fwd, 40.0);
+    assert_eq!(active.car_awd, 40.0);
+    assert_eq!(active.car_fd, 30.0);
 
     // Status dot: red (off) / yellow (waiting) / green (connected).
     let mut status_snap = UiSnapshot::default();
@@ -59,29 +69,27 @@ fn config_modes_compile_into_active_config() {
     assert!(!active.rumble_enabled);
     assert_eq!(active.rumble_scale, 0.0);
 
-    // Only the 5 minimalist tuning fields survive; advanced dynamics stay locked.
+    // The 5 visible tuning fields survive; per-kind strengths clamp to base ± 5.
     let mut cfg = AppConfig::default();
-    cfg.tuning.self_align = 55.0;
-    cfg.tuning.yaw_damping = 40.0;
-    cfg.tuning.steer_expo = 1.8;
-    cfg.tuning.driver_grip = 90.0;
+    cfg.tuning.counter_gain = 90.0;
+    cfg.tuning.gyro = 0.8;
+    cfg.tuning.steer_curve = 3.0;
+    cfg.tuning.reaction = 0.2;
     cfg.tuning.min_speed = 25.0;
-    cfg.tuning.wheel_weight = 99.0;
-    cfg.tuning.lead_time_ms = 1.0;
-    cfg.tuning.brake_release = 1.0;
-    cfg.tuning.speed_sens = 99.0;
-    cfg.tuning.game_dz = 0.0;
+    cfg.car_strength.rwd = 48.0;
+    cfg.car_strength.fwd = 100.0;
+    cfg.car_strength.fd = 0.0;
+    cfg.car_last_kind = CarKind::Unknown;
     cfg.sanitize();
-    assert_eq!(cfg.tuning.self_align, 55.0);
-    assert_eq!(cfg.tuning.yaw_damping, 40.0);
-    assert_eq!(cfg.tuning.steer_expo, 1.8);
-    assert_eq!(cfg.tuning.driver_grip, 90.0);
+    assert_eq!(cfg.tuning.counter_gain, 90.0);
+    assert_eq!(cfg.tuning.gyro, 0.8);
+    assert_eq!(cfg.tuning.steer_curve, 3.0);
+    assert_eq!(cfg.tuning.reaction, 0.2);
     assert_eq!(cfg.tuning.min_speed, 25.0);
-    assert_eq!(cfg.tuning.wheel_weight, 40.0);
-    assert_eq!(cfg.tuning.lead_time_ms, 55.0);
-    assert_eq!(cfg.tuning.brake_release, 50.0);
-    assert_eq!(cfg.tuning.speed_sens, 0.0);
-    assert_eq!(cfg.tuning.game_dz, 24.0);
+    assert_eq!(cfg.car_strength.rwd, 48.0);
+    assert_eq!(cfg.car_strength.fwd, 45.0);
+    assert_eq!(cfg.car_strength.fd, 25.0);
+    assert_eq!(cfg.car_last_kind, CarKind::Rwd);
 }
 
 #[test]
@@ -247,6 +255,7 @@ fn headless_egui_renders_minimal_ui_settings_about_and_menu() {
         telemetry_alive: true,
         udp_port: 20777,
         car_name: FixedStr::from_str_trunc("Synthetic RWD Drift Chassis"),
+        car_kind: CarKind::Rwd,
         game_running: true,
         game_title: Some(ForzaTitle::ForzaHorizon5),
         ..UiSnapshot::default()
@@ -263,6 +272,23 @@ fn headless_egui_renders_minimal_ui_settings_about_and_menu() {
         assert!(header_h < 120.0, "header grew to {header_h} px");
         assert!(central_h > 500.0, "central panel starved to {central_h} px");
     }
+
+    // Auto car adjust slider branch for other kinds and global-gain branch when off.
+    for kind in [
+        CarKind::Fwd,
+        CarKind::Awd,
+        CarKind::FormulaDrift,
+        CarKind::Unknown,
+    ] {
+        let mut snap_kind = snap;
+        snap_kind.car_kind = kind;
+        let (shapes, _, _) = render_frame(&ctx, &mut state, &snap_kind, 520.0, 760.0);
+        assert_ne!(shapes, 0);
+    }
+    state.config.auto_car_adjust = false;
+    let (shapes, _, _) = render_frame(&ctx, &mut state, &snap, 520.0, 760.0);
+    assert_ne!(shapes, 0);
+    state.config.auto_car_adjust = true;
 
     // Gear dropdown open.
     state.config.enabled = true;
@@ -331,8 +357,8 @@ fn ui_60hz_slider_drag_does_not_degrade_250hz_control_jitter() {
         let snap = engine.snapshot();
 
         let phase = (frame_idx as f32 * 0.15).sin();
-        state.config.tuning.self_align = 55.0 + phase * 30.0;
-        state.config.tuning.yaw_damping = 45.0 - phase * 20.0;
+        state.config.tuning.counter_gain = 90.0 + phase * 20.0;
+        state.config.tuning.gyro = 0.6 - phase * 0.2;
         let active = state.compile_active_config(&snap);
         engine.publish_active_config(active);
 

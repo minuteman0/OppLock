@@ -318,10 +318,13 @@ mod tests {
             odometer_m: 1234.5,
             ..AppConfig::default()
         };
-        cfg.tuning.self_align = 72.0;
-        // Hidden advanced dynamics are locked back to tuned defaults on sanitize.
-        cfg.tuning.wheel_weight = 99.0;
-        cfg.tuning.game_dz = 0.0;
+        cfg.tuning.counter_gain = 90.0;
+        cfg.tuning.gyro = 0.8;
+        cfg.tuning.steer_curve = 3.0;
+        cfg.tuning.reaction = 0.2;
+        cfg.tuning.min_speed = 25.0;
+        cfg.car_strength.rwd = 48.0;
+        cfg.car_last_kind = opplock_core::CarKind::Awd;
         cfg.sanitize();
 
         save_settings(&dir, &cfg).expect("save settings");
@@ -331,16 +334,22 @@ mod tests {
         assert!(!loaded.auto_car_adjust);
         assert!(loaded.carx_override);
         assert!((loaded.odometer_m - 1234.5).abs() < 1e-6);
-        assert!((loaded.tuning.self_align - 72.0).abs() < 1e-6);
-        assert!((loaded.tuning.wheel_weight - 40.0).abs() < 1e-6);
-        assert!((loaded.tuning.game_dz - 24.0).abs() < 1e-6);
+        assert!((loaded.tuning.counter_gain - 90.0).abs() < 1e-6);
+        assert!((loaded.tuning.gyro - 0.8).abs() < 1e-6);
+        assert!((loaded.tuning.steer_curve - 3.0).abs() < 1e-6);
+        assert!((loaded.tuning.reaction - 0.2).abs() < 1e-6);
+        assert!((loaded.tuning.min_speed - 25.0).abs() < 1e-6);
+        assert!((loaded.car_strength.rwd - 48.0).abs() < 1e-6);
+        assert_eq!(loaded.car_last_kind, opplock_core::CarKind::Awd);
 
         // Corrupted file falls back gracefully to default.
         fs::write(dir.join(SETTINGS_FILE), "{not valid json").unwrap();
         let fallback = load_settings(&dir);
         assert_eq!(fallback.udp_port, AppConfig::default().udp_port);
+        assert_eq!(fallback.tuning.counter_gain, 54.0);
 
-        // Legacy settings.json (old schema with extra keys) migrates recognized fields.
+        // Old revamp settings.json migrates recognized fields and resets the tuning
+        // names/ranges that changed to the FH5-assist defaults (keeping min_speed).
         fs::write(
             dir.join(SETTINGS_FILE),
             r#"{
@@ -373,13 +382,13 @@ mod tests {
         assert!((migrated.rumble_strength - 40.0).abs() < 1e-6);
         assert!(migrated.auto_car_adjust);
         assert!(!migrated.carx_override);
-        assert!((migrated.tuning.self_align - 66.0).abs() < 1e-6);
-        assert!((migrated.tuning.yaw_damping - 55.0).abs() < 1e-6);
-        assert!((migrated.tuning.steer_expo - 1.7).abs() < 1e-6);
-        assert!((migrated.tuning.driver_grip - 90.0).abs() < 1e-6);
+        assert_eq!(migrated.car_last_kind, opplock_core::CarKind::Rwd);
+        assert_eq!(migrated.car_strength.rwd, 45.0);
+        assert!((migrated.tuning.counter_gain - 54.0).abs() < 1e-6);
+        assert!((migrated.tuning.gyro - 0.375).abs() < 1e-6);
+        assert!((migrated.tuning.steer_curve - 2.0).abs() < 1e-6);
+        assert!((migrated.tuning.reaction - 0.5).abs() < 1e-6);
         assert!((migrated.tuning.min_speed - 22.0).abs() < 1e-6);
-        assert!((migrated.tuning.wheel_weight - 40.0).abs() < 1e-6);
-        assert!((migrated.tuning.lead_time_ms - 55.0).abs() < 1e-6);
 
         let _ = fs::remove_dir_all(&dir);
     }

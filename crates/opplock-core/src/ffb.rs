@@ -1,72 +1,63 @@
-//! 2nd-Order EPS Steering Rack + Front-Tire Velocity Alignment (SAT) +
-//! Biomechanical Variable Hand Impedance physics model.
-//!
-//! Models a physical electric/hydraulic power-steering column with angular position
-//! `theta in [-1, 1]` and angular velocity `omega = d(theta)/dt` (lock/s):
-//!
-//! `J_eff * alpha = K_col * (theta_eq - theta) - c_lin * omega - c_hyd * |omega| * omega`
-//!
-//! Key classical vehicle-dynamics mechanisms:
-//! - **Road Velocity-Aligned Caster (`theta_vel`):** Front wheels align directly with the
-//!   vehicle's lead-compensated velocity vector instead of applying blind open-loop torque.
-//! - **Biomechanical Variable Hand Impedance (`K_hand`):** Relaxed palm compliance when hands
-//!   are off (`stick == 0`) during a slide lets the wheel self-align freely; firm grip when
-//!   actively steering or driving straight delivers instant initiation & transition authority.
-//! - **Pneumatic Trail Collapse:** Opposing driver input naturally softens front-tire aligning
-//!   resistance so turn-in and flick initiations never fight the driver.
-//! - **Oversteer / Understeer Tire-Slip Balance:** Compares `front_slip` vs `rear_slip` from
-//!   Forza telemetry so heavy front-axle understeer attenuates false countersteer while true
-//!   oversteer (and four-wheel drifts) retain 100% alignment strength.
-//! - **EPS Straight-Line Crispness & Hydraulic Rack Viscosity:** Minimal inertia and linear
-//!   1:1 stick mapping in straight/grip driving; critically damped column plus turbulent
-//!   hydraulic orifice damping during passive drift unwind.
+//! Stateful drift assist reimplemented in Rust with the same control logic and tuned
+//! values as the FH5 assist: slip prediction, early slide boost, swing cut, gyro
+//! damping, countersteer, yield, input response, slew/lag and CarX-style override.
 
-use crate::cars::Drivetrain;
-use crate::config::ActiveConfig;
+use crate::cars::CarKind;
+use crate::config::{ActiveConfig, gain_from_shown};
 use crate::constants::{
     AUTO_CAR_AWD_ANGLE_HI_DEG, AUTO_CAR_AWD_ANGLE_LO_DEG, AUTO_CAR_AWD_FLOOR,
-    AUTO_CAR_AWD_RATE_PER_S, AUTO_CAR_FWD_FACTOR, AUTO_CAR_RWD_FACTOR, BETA_DEADBAND,
-    DRIFT_BLEND_RAD, INERTIA_STRAIGHT, K_COLUMN, K_HAND_MAX, K_HAND_MIN, K_HAND_PALM, K_ROAD_BASE,
-    LOCK_ANGLE_RAD, ROAD_ACTIVE_SPAN_RAD, SLIDE_ENV_SPAN_RAD, SLIDE_ENV_START_RAD,
-    SPEED_GATE_RAMP_KMH, SPEED_SENS_FLOOR, SPEED_SENS_REF_KMH, SUBSTEP_2_DT_THRESHOLD,
-    SUBSTEP_4_DT_THRESHOLD, TAU_BETA, TAU_DBETA, TAU_SLIDE_ATTACK, TAU_SLIDE_RELEASE,
-    TAU_UNDERSTEER, TAU_YAW, UNDERSTEER_FRONT_MIN, UNDERSTEER_MAX_ATTEN, UNDERSTEER_SLIP_MARGIN,
-    UNDERSTEER_SLIP_SPAN, ZETA_CRITICAL,
+    AUTO_CAR_AWD_RATE_PER_S, BETA_GAIN, BRAKE_SUPPRESS, CORR_SLEW, DSLIP_FLOOR, DSLIP_TAU,
+    DSLIP_URGENT, EARLY_BOOST, EARLY_KNEE, INPUT_TAU_MAX, INPUT_TAU_SHAPE, NOISE_FLOOR,
+    PREDICT_EXTRA, SHAPE_TAU, SLEW_URGENT, SLIDE_ATTACK, SLIDE_RAMP, SLIDE_RELEASE,
+    SPEED_GATE_RAMP_KMH, STEER_LAG, STEER_PER_SLIP, SWING_ATTACK, SWING_CUT, SWING_DEADBAND,
+    SWING_RELEASE, SWING_TRIP, SWING_WINDOW, TELEMETRY_TAU, TRANSITION_SPEED, YAW_TAU,
+    YIELD_STRENGTH, YIELD_TAU,
 };
 use crate::telemetry::Telemetry;
+
+const SWING_NONE: f32 = -1.0e9;
+const SWING_SENTINEL_MIN: f32 = -1.0e8;
 
 /// Diagnostic snapshot emitted on every [`VirtualFfbWheel::update`] tick.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[repr(C)]
 pub struct FfbTelemetry {
-    /// Virtual wheel angular position `theta in [-1.0, 1.0]`.
+    /// Final virtual steering output `[-1.0, 1.0]`.
     pub theta: f32,
-    /// Virtual wheel angular velocity `omega` (lock/s).
+    /// Kept for snapshot compatibility (assist is direct, not an integrated wheel).
     pub omega: f32,
-    /// Driver hand torque contribution `tau_driver`.
+    /// Driver stick contribution after curve/response/override shaping.
     pub tau_driver: f32,
-    /// Road self-aligning caster torque contribution `tau_caster`.
+    /// Automatic countersteer contribution.
     pub tau_caster: f32,
-    /// Yaw-rate stabilizer torque contribution `tau_yaw`.
+    /// Gyro damping contribution.
     pub tau_yaw: f32,
-    /// Lead-compensated predicted sideslip angle (rad).
+    /// Predicted sideslip signal used by the assist.
     pub beta_pred: f32,
     /// Smooth speed activation gate (`0.0..=1.0`).
     pub speed_gate: f32,
 }
 
-/// Stateful 2nd-order EPS Virtual FFB Wheel integrator.
+/// Stateful FH5-assist-compatible drift assist.
 #[derive(Debug, Clone, Copy)]
 pub struct VirtualFfbWheel {
-    theta: f32,
-    omega: f32,
+    angle: f32,
     beta_f: f32,
     dbeta_f: f32,
     yaw_f: f32,
-    slide_env: f32,
-    understeer_f: f32,
-    last_drivetrain: Drivetrain,
-    awd_adapt: f32,
+    stick_f: f32,
+    oppose_f: f32,
+    corr: f32,
+    corr_lag: f32,
+    slide: f32,
+    shape: f32,
+    swing: f32,
+    swing_sign: i8,
+    clock: f32,
+    swing_t1: f32,
+    swing_t2: f32,
+    adapt: f32,
+    last_car_kind: CarKind,
 }
 
 impl Default for VirtualFfbWheel {
@@ -76,45 +67,45 @@ impl Default for VirtualFfbWheel {
 }
 
 impl VirtualFfbWheel {
-    /// Creates a new wheel centered at `theta = 0.0, omega = 0.0`.
+    /// Creates a new assist state centered and idle.
     pub const fn new() -> Self {
         Self {
-            theta: 0.0,
-            omega: 0.0,
+            angle: 0.0,
             beta_f: 0.0,
             dbeta_f: 0.0,
             yaw_f: 0.0,
-            slide_env: 0.0,
-            understeer_f: 1.0,
-            last_drivetrain: Drivetrain::Unknown,
-            awd_adapt: 1.0,
+            stick_f: 0.0,
+            oppose_f: 0.0,
+            corr: 0.0,
+            corr_lag: 0.0,
+            slide: 0.0,
+            shape: 0.0,
+            swing: 0.0,
+            swing_sign: 0,
+            clock: 0.0,
+            swing_t1: SWING_NONE,
+            swing_t2: SWING_NONE,
+            adapt: 1.0,
+            last_car_kind: CarKind::Unknown,
         }
     }
 
-    /// Resets the wheel position, velocity, and telemetry filters to neutral.
+    /// Resets all assist state to neutral.
     #[inline]
     pub fn reset(&mut self) {
-        self.theta = 0.0;
-        self.omega = 0.0;
-        self.beta_f = 0.0;
-        self.dbeta_f = 0.0;
-        self.yaw_f = 0.0;
-        self.slide_env = 0.0;
-        self.understeer_f = 1.0;
-        self.last_drivetrain = Drivetrain::Unknown;
-        self.awd_adapt = 1.0;
+        *self = Self::new();
     }
 
-    /// Current virtual wheel angular position `theta in [-1.0, 1.0]`.
+    /// Current virtual steering output in `[-1.0, 1.0]`.
     #[inline]
     pub const fn theta(&self) -> f32 {
-        self.theta
+        self.angle
     }
 
-    /// Current virtual wheel angular velocity `omega` (lock/s).
+    /// Kept for API compatibility; direct assist does not integrate angular velocity.
     #[inline]
     pub const fn omega(&self) -> f32 {
-        self.omega
+        0.0
     }
 
     #[cold]
@@ -123,22 +114,25 @@ impl VirtualFfbWheel {
         self.reset();
     }
 
-    /// Advances the 2nd-order EPS Virtual FFB Wheel by `dt` seconds.
+    /// Advances the assist by `dt` seconds.
     ///
     /// - `stick_x`: normalized physical left stick in `[-1.0, 1.0]` (after inner deadzone).
     /// - `tm`: current vehicle telemetry snapshot.
-    /// - `drivetrain`: live Forza `DrivetrainType` (used by Auto car adjust).
+    /// - `car_kind`: live car kind (drivetrain + Formula Drift detection) for Auto car adjust.
+    /// - `brake`: normalized physical left trigger (`0.0..=1.0`), used for brake suppression.
     /// - `telemetry_alive`: `true` when Forza is actively driving (`IsRaceOn != 0` and fresh).
     /// - `cfg`: precomputed 64-byte [`ActiveConfig`].
     /// - `dt`: elapsed step duration in seconds.
     ///
-    /// Returns `(out_x, FfbTelemetry)` where `out_x` is the virtual wheel angle in `[-1.0, 1.0]`.
+    /// Returns `(out_x, FfbTelemetry)` where `out_x` is the assisted steering angle in `[-1.0, 1.0]`.
+    #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn update(
         &mut self,
         stick_x: f32,
         tm: &Telemetry,
-        drivetrain: Drivetrain,
+        car_kind: CarKind,
+        brake: f32,
         telemetry_alive: bool,
         cfg: &ActiveConfig,
         dt: f32,
@@ -148,17 +142,21 @@ impl VirtualFfbWheel {
         } else {
             0.0
         };
+        let brake = if brake.is_finite() {
+            brake.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
 
         // Bypass when disabled or telemetry is inactive/stale.
         if !cfg.enabled || !telemetry_alive {
-            self.theta = stick;
-            self.omega = 0.0;
-            self.beta_f = 0.0;
-            self.dbeta_f = 0.0;
-            self.yaw_f = 0.0;
-            self.slide_env = 0.0;
-            self.understeer_f = 1.0;
-            self.awd_adapt = 1.0;
+            self.angle = stick;
+            self.slide = 0.0;
+            self.shape = 0.0;
+            self.stick_f = stick;
+            self.oppose_f = 0.0;
+            self.corr = 0.0;
+            self.corr_lag = 0.0;
             return (
                 stick,
                 FfbTelemetry {
@@ -172,7 +170,6 @@ impl VirtualFfbWheel {
         if !tm.beta.is_finite()
             || !tm.yaw_rate.is_finite()
             || !tm.speed_mps.is_finite()
-            || !tm.brake.is_finite()
             || !dt.is_finite()
         {
             self.recover_non_finite();
@@ -187,228 +184,179 @@ impl VirtualFfbWheel {
 
         let dt = dt.clamp(1e-4, 0.05);
 
-        // 1. Telemetry low-pass filters & UDP latency lead compensation.
-        let alpha_beta = 1.0 - (-dt / TAU_BETA).exp();
-        let alpha_deriv = 1.0 - (-dt / TAU_DBETA).exp();
-        let alpha_yaw = 1.0 - (-dt / TAU_YAW).exp();
+        // Car kind memory and Auto car adjust effective strength.
+        let reported_kind = car_kind;
+        if reported_kind.is_known() {
+            self.last_car_kind = reported_kind;
+        } else if !self.last_car_kind.is_known() {
+            self.last_car_kind = if cfg.car_last_kind.is_known() {
+                cfg.car_last_kind
+            } else {
+                CarKind::Rwd
+            };
+        }
+        let effective_kind = if reported_kind.is_known() {
+            reported_kind
+        } else {
+            self.last_car_kind
+        };
 
-        let prev_beta_f = self.beta_f;
-        self.beta_f += alpha_beta * (tm.beta - self.beta_f);
-        let raw_dbeta = (self.beta_f - prev_beta_f) / dt;
-        self.dbeta_f += alpha_deriv * (raw_dbeta - self.dbeta_f);
-        self.yaw_f += alpha_yaw * (tm.yaw_rate - self.yaw_f);
+        let (base_gain, _) = if cfg.auto_car_adjust() {
+            let shown = match effective_kind {
+                CarKind::Fwd => cfg.car_fwd,
+                CarKind::Rwd | CarKind::Unknown => cfg.car_rwd,
+                CarKind::Awd => cfg.car_awd,
+                CarKind::FormulaDrift => cfg.car_fd,
+            };
+            (gain_from_shown(shown), true)
+        } else {
+            (cfg.counter_gain, false)
+        };
+        // Matches the FH5 assist: AWD angle adaptation only while telemetry reports AWD.
+        let angle_adaptive = cfg.auto_car_adjust() && reported_kind == CarKind::Awd;
 
+        let mut stick = stick;
         let spd_kmh = tm.speed_mps.max(0.0) * 3.6;
         let speed_gate = ((spd_kmh - cfg.min_speed_kmh) / SPEED_GATE_RAMP_KMH).clamp(0.0, 1.0);
 
-        // 2. Continuous physical tire-slip envelope (0 = grip/straight, 1 = active slide).
-        let raw_slide = ((self.beta_f.abs() - SLIDE_ENV_START_RAD) / SLIDE_ENV_SPAN_RAD)
-            .clamp(0.0, 1.0)
-            * speed_gate;
-        let tau_slide = if raw_slide > self.slide_env {
-            TAU_SLIDE_ATTACK
-        } else {
-            TAU_SLIDE_RELEASE
-        };
-        self.slide_env += (1.0 - (-dt / tau_slide).exp()) * (raw_slide - self.slide_env);
-
-        // 3. Oversteer vs Understeer tire-slip balance (from Forza front/rear TireSlipAngle).
-        // Transparent (1.0) when slip telemetry is zero or during oversteer/four-wheel drift;
-        // attenuates false self-aligning pull when the front axle washes out in heavy understeer.
-        let f_slip = if tm.front_slip.is_finite() {
-            tm.front_slip.abs()
-        } else {
-            0.0
-        };
-        let r_slip = if tm.rear_slip.is_finite() {
-            tm.rear_slip.abs()
-        } else {
-            0.0
-        };
-        let target_understeer_gate = if f_slip > UNDERSTEER_FRONT_MIN {
-            let excess = (f_slip - r_slip - UNDERSTEER_SLIP_MARGIN).max(0.0);
-            1.0 - (excess / UNDERSTEER_SLIP_SPAN).clamp(0.0, 1.0) * UNDERSTEER_MAX_ATTEN
-        } else {
-            1.0
-        };
-        let alpha_us = 1.0 - (-dt / TAU_UNDERSTEER).exp();
-        self.understeer_f += alpha_us * (target_understeer_gate - self.understeer_f);
-
-        // 3b. Drivetrain memory & Auto car adjust strength factor.
-        // When Forza reports a known drivetrain, remember it so menus/brief gaps keep the
-        // last car's adaptation. AWD strength follows the drift angle smoothly (slew-limited)
-        // so the driven front axle never gets RWD-tuned countersteer at shallow angles.
-        if drivetrain != Drivetrain::Unknown && drivetrain != self.last_drivetrain {
-            self.last_drivetrain = drivetrain;
-            self.awd_adapt = if drivetrain == Drivetrain::Awd {
-                AUTO_CAR_AWD_FLOOR
-            } else {
-                1.0
-            };
+        // 1. Steering curve only while sliding (shape envelope is slow to build).
+        let curve = cfg.steer_curve;
+        if (curve - 1.0).abs() > 0.001 && self.shape > 0.001 && stick != 0.0 {
+            let k = 1.0 + (curve - 1.0) * self.shape;
+            stick = stick.signum() * stick.abs().powf(k);
         }
-        let effective_drivetrain = if drivetrain == Drivetrain::Unknown {
-            self.last_drivetrain
+
+        // 2. Steering response / input smoothing during a slide.
+        let resp = cfg.reaction.clamp(0.0, 1.0) * 0.5;
+        let tau_in = INPUT_TAU_MAX * (1.0 - resp).powf(INPUT_TAU_SHAPE) * self.slide;
+        if tau_in > 1e-4 {
+            let a_in = 1.0 - (-dt / tau_in).exp();
+            self.stick_f += a_in * (stick - self.stick_f);
+            stick = self.stick_f;
         } else {
-            drivetrain
-        };
-        let auto_factor = if cfg.auto_car_adjust() {
-            match effective_drivetrain {
-                Drivetrain::Fwd => AUTO_CAR_FWD_FACTOR,
-                Drivetrain::Rwd | Drivetrain::Unknown => AUTO_CAR_RWD_FACTOR,
-                Drivetrain::Awd => {
-                    let angle_deg = self.beta_f.abs().to_degrees();
-                    let t = ((angle_deg - AUTO_CAR_AWD_ANGLE_LO_DEG)
-                        / (AUTO_CAR_AWD_ANGLE_HI_DEG - AUTO_CAR_AWD_ANGLE_LO_DEG))
-                        .clamp(0.0, 1.0);
-                    let share =
-                        AUTO_CAR_AWD_FLOOR + (1.0 - AUTO_CAR_AWD_FLOOR) * t * t * (3.0 - 2.0 * t);
-                    let step = AUTO_CAR_AWD_RATE_PER_S * dt;
-                    self.awd_adapt += (share - self.awd_adapt).clamp(-step, step);
-                    self.awd_adapt
-                }
+            self.stick_f = stick;
+        }
+
+        // 3. Telemetry filters.
+        let alpha = 1.0 - (-dt / TELEMETRY_TAU).exp();
+        let a_yaw = 1.0 - (-dt / YAW_TAU).exp();
+        self.yaw_f += a_yaw * (tm.yaw_rate - self.yaw_f);
+
+        let prev_sig = self.beta_f;
+        self.beta_f += alpha * (tm.beta * BETA_GAIN - self.beta_f);
+        let sig = self.beta_f;
+
+        let d_alpha = 1.0 - (-dt / DSLIP_TAU).exp();
+        let raw_d = (sig - prev_sig) / dt;
+        self.dbeta_f += d_alpha * (raw_d - self.dbeta_f);
+
+        // 4. Slip prediction, early boost and swing detection.
+        let urgency = ((self.dbeta_f.abs() - DSLIP_FLOOR) / DSLIP_URGENT).clamp(0.0, 1.0);
+        let look = self.slide.max(urgency);
+        let slip_pred = sig + self.dbeta_f * (TELEMETRY_TAU + PREDICT_EXTRA) * look;
+        let slip_abs = slip_pred.abs();
+
+        let usable = (slip_abs - NOISE_FLOOR).max(0.0);
+        let excess = usable * (1.0 + EARLY_BOOST / (1.0 + usable / EARLY_KNEE));
+
+        self.clock += dt;
+        if slip_pred.abs() > SWING_DEADBAND {
+            let sign = if slip_pred > 0.0 { 1i8 } else { -1i8 };
+            if self.swing_sign != 0 && sign != self.swing_sign {
+                self.swing_t2 = self.swing_t1;
+                self.swing_t1 = self.clock;
             }
+            self.swing_sign = sign;
+        }
+        let in1 =
+            self.swing_t1 > SWING_SENTINEL_MIN && (self.clock - self.swing_t1) <= SWING_WINDOW;
+        let in2 =
+            self.swing_t2 > SWING_SENTINEL_MIN && (self.clock - self.swing_t2) <= SWING_WINDOW;
+        let crossings = u8::from(in1) + u8::from(in2);
+        let swinging = if crossings >= SWING_TRIP { 1.0 } else { 0.0 };
+        let tau_sw = if swinging > self.swing {
+            SWING_ATTACK
         } else {
-            self.awd_adapt = 1.0;
-            1.0
+            SWING_RELEASE
         };
-        let k_caster_eff = cfg.k_caster * auto_factor;
+        self.swing += (1.0 - (-dt / tau_sw).exp()) * (swinging - self.swing);
 
-        // 4. Drift-gated stick shaping (1:1 linear straight-line; progressive expo mid-drift).
-        let expo_eff = 1.0 + (cfg.steer_expo - 1.0) * self.slide_env;
-        let stick_shaped = if stick == 0.0 || (expo_eff - 1.0).abs() < 1e-4 {
-            stick
+        // 5. Slide and shape envelopes.
+        let raw_slide = (excess / SLIDE_RAMP).clamp(0.0, 1.0) * speed_gate;
+        self.shape += (1.0 - (-dt / SHAPE_TAU).exp()) * (raw_slide - self.shape);
+        if raw_slide > self.slide {
+            self.slide += (1.0 - (-dt / SLIDE_ATTACK).exp()) * (raw_slide - self.slide);
         } else {
-            stick.signum() * stick.abs().powf(expo_eff)
-        };
-
-        let drift_blend = (self.beta_f.abs() / DRIFT_BLEND_RAD).clamp(0.0, 1.0);
-        let straight_scale = (1.0 - cfg.speed_sens_k * (spd_kmh / SPEED_SENS_REF_KMH).min(1.0))
-            .max(SPEED_SENS_FLOOR);
-        let speed_scale = straight_scale + (1.0 - straight_scale) * drift_blend;
-        let u_target_raw = stick_shaped * speed_scale;
-
-        // 5. Road velocity-aligned caster target + yaw-rate stabilizer.
-        let beta_pred = self.beta_f + cfg.lead_time_s * self.dbeta_f;
-        let abs_beta_pred = beta_pred.abs();
-        let beta_eff = if abs_beta_pred > BETA_DEADBAND {
-            beta_pred.signum() * (abs_beta_pred - BETA_DEADBAND)
-        } else {
-            0.0
-        };
-
-        let brake_factor = (1.0 - cfg.brake_release * tm.brake.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-        let theta_caster = -k_caster_eff
-            * speed_gate
-            * brake_factor
-            * self.understeer_f
-            * (beta_eff / LOCK_ANGLE_RAD);
-        let theta_yaw = -cfg.k_yaw * speed_gate * self.yaw_f * self.slide_env * self.understeer_f;
-        let theta_road = (theta_caster + theta_yaw).clamp(-1.0, 1.0);
-
-        // 6. Biomechanical variable hand impedance + pneumatic trail yield.
-        // Zero road centering fight in straight/grip driving or when both FFB gains are 0.
-        let ffb_presence = (k_caster_eff / 0.50)
-            .clamp(0.0, 1.0)
-            .max((cfg.k_yaw / 0.15).clamp(0.0, 1.0));
-        let road_active = self
-            .slide_env
-            .max((beta_eff.abs() / ROAD_ACTIVE_SPAN_RAD).min(1.0))
-            * speed_gate
-            * self.understeer_f
-            * ffb_presence;
-
-        let oppose = if theta_road.abs() > 1e-4 {
-            (-stick * theta_road.signum()).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-
-        // CarX-style override ("Contra-esterço soberano"): as the slide builds, stick held
-        // into the slide is released and the automatic countersteer no longer yields, so the
-        // virtual wheel takes over. Outside a slide (slide_env == 0) nothing changes.
-        let override_blend = if cfg.carx_override() {
-            self.slide_env
-        } else {
-            0.0
-        };
-        let u_target = u_target_raw * (1.0 - override_blend * oppose);
-
-        let grip_t = ((cfg.k_hand - K_HAND_MIN) / (K_HAND_MAX - K_HAND_MIN)).clamp(0.0, 1.0);
-        // Hardware-fast x^1.5 curve (oppose * sqrt(oppose)) avoids libm powf on hot path.
-        let oppose_curve = oppose * oppose.sqrt();
-        let trail_yield_raw = (1.0 - (0.65 + 0.35 * grip_t) * oppose_curve).clamp(0.0, 1.0);
-        let trail_yield = 1.0 - (1.0 - trail_yield_raw) * (1.0 - override_blend);
-
-        let theta_eq = if u_target * theta_road > 0.0 {
-            // Driver steering WITH countersteer assists additively against the lock stop.
-            (u_target + theta_road * road_active).clamp(-1.5, 1.5)
-        } else {
-            // Hands off (u = 0): relaxed palm lets front wheels align to theta_road.
-            // Actively opposing: firm hand impedance + pneumatic trail softening yield cleanly.
-            let k_road = K_ROAD_BASE * road_active * trail_yield;
-            let u_abs = u_target.abs();
-            let u_curve = u_abs * (0.85 + 0.15 * u_abs);
-            let hand_engage = (1.0 - road_active).max(u_curve);
-            let k_hand_eff = K_HAND_PALM + (cfg.k_hand - K_HAND_PALM) * hand_engage;
-            ((k_hand_eff * u_target + k_road * theta_road) / (k_hand_eff + k_road)).clamp(-1.0, 1.0)
-        };
-
-        // 7. 2nd-order EPS steering rack integration (multi-rate consistent symplectic Euler).
-        let j_eff = INERTIA_STRAIGHT + (cfg.inertia - INERTIA_STRAIGHT) * self.slide_env;
-        let inv_j = 1.0 / j_eff;
-        let c_lin = 2.0 * ZETA_CRITICAL * (j_eff * K_COLUMN).sqrt();
-        // Turbulent hydraulic orifice damping acts on passive unwind when driver relaxes grip.
-        let c_hyd_eff = cfg.c_damp * self.slide_env * (1.0 - 0.92 * stick.abs());
-
-        let steps: u32 = if dt > SUBSTEP_4_DT_THRESHOLD {
-            4
-        } else if dt > SUBSTEP_2_DT_THRESHOLD {
-            2
-        } else {
-            1
-        };
-        let sub_dt = dt / (steps as f32);
-
-        for _ in 0..steps {
-            let tau_hyd = c_hyd_eff * self.omega.abs() * self.omega;
-            let alpha = (K_COLUMN * (theta_eq - self.theta) - c_lin * self.omega - tau_hyd) * inv_j;
-            self.omega += alpha * sub_dt;
-            self.theta += self.omega * sub_dt;
-
-            // Physical end-stop with zero velocity wind-up.
-            if self.theta > 1.0 {
-                self.theta = 1.0;
-                if self.omega > 0.0 {
-                    self.omega = 0.0;
-                }
-            } else if self.theta < -1.0 {
-                self.theta = -1.0;
-                if self.omega < 0.0 {
-                    self.omega = 0.0;
-                }
-            }
+            self.slide = raw_slide.max(self.slide * (-dt / SLIDE_RELEASE).exp());
         }
 
-        // Cold NaN/Inf recovery guard.
-        if !self.theta.is_finite() || !self.omega.is_finite() {
-            self.recover_non_finite();
-            return (0.0, FfbTelemetry::default());
+        // 6. Countersteer, gyro damping, authority and AWD adaptation.
+        let ov = if cfg.carx_override() { 1.0 } else { 0.0 };
+        let want = if slip_pred == 0.0 {
+            0.0
+        } else {
+            -slip_pred.signum()
+        };
+        let against = (-stick * want).clamp(0.0, 1.0);
+        let authority = (1.0 - against * against * (1.0 - ov)).max(0.0);
+        let gyro_force = -self.yaw_f * cfg.gyro * self.slide;
+
+        let mut gain = base_gain;
+        if angle_adaptive {
+            let deg = sig.abs() / BETA_GAIN * 57.295_78;
+            let t = ((deg - AUTO_CAR_AWD_ANGLE_LO_DEG)
+                / (AUTO_CAR_AWD_ANGLE_HI_DEG - AUTO_CAR_AWD_ANGLE_LO_DEG))
+                .clamp(0.0, 1.0);
+            let share = AUTO_CAR_AWD_FLOOR + (1.0 - AUTO_CAR_AWD_FLOOR) * t * t * (3.0 - 2.0 * t);
+            let step = AUTO_CAR_AWD_RATE_PER_S * dt;
+            self.adapt += (share - self.adapt).clamp(-step, step);
+            gain *= self.adapt;
+        } else {
+            self.adapt = 1.0;
         }
 
-        // Diagnostic torques scaled cleanly for UI force meters & CSV traces.
-        let tau_caster = K_COLUMN * theta_caster * road_active * trail_yield;
-        let tau_yaw = K_COLUMN * theta_yaw * trail_yield;
-        let tau_driver = K_COLUMN * (u_target - self.theta);
+        let magnitude = ((gain / 100.0) * excess * STEER_PER_SLIP).min(1.0);
+        let mut counter = magnitude * want;
+        counter *= (1.0 - brake * BRAKE_SUPPRESS) * speed_gate * authority;
+        counter *= 1.0 - SWING_CUT * self.swing;
+
+        // 7. Yield, correction lag and slew limit.
+        let mut corr = gyro_force + counter;
+        let oppose = if corr.abs() > 1e-6 {
+            (-stick * corr.signum()).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let a_y = 1.0 - (-dt / YIELD_TAU).exp();
+        self.oppose_f += a_y * (oppose - self.oppose_f);
+        corr *= 1.0 - YIELD_STRENGTH * self.oppose_f * (1.0 - ov);
+        corr = corr.clamp(-1.0, 1.0);
+
+        let lag = STEER_LAG;
+        if lag > 0.001 {
+            let lag_eff = lag / (1.0 + self.yaw_f.abs() * TRANSITION_SPEED);
+            self.corr_lag += (1.0 - (-dt / lag_eff).exp()) * (corr - self.corr_lag);
+        } else {
+            self.corr_lag = corr;
+        }
+
+        let slew = CORR_SLEW.max(0.01) * (1.0 + SLEW_URGENT * urgency) * dt;
+        self.corr = self.corr_lag.clamp(self.corr - slew, self.corr + slew);
+
+        // 8. Combine driver stick and assist correction.
+        let stick_out = stick * (1.0 - ov * self.slide * against);
+        let angle = (stick_out + self.corr).clamp(-1.0, 1.0);
+        self.angle = if angle.is_finite() { angle } else { 0.0 };
 
         let diag = FfbTelemetry {
-            theta: self.theta,
-            omega: self.omega,
-            tau_driver,
-            tau_caster,
-            tau_yaw,
-            beta_pred,
+            theta: self.angle,
+            omega: 0.0,
+            tau_driver: stick_out,
+            tau_caster: counter,
+            tau_yaw: gyro_force,
+            beta_pred: slip_pred,
             speed_gate,
         };
-        (self.theta, diag)
+        (self.angle, diag)
     }
 }

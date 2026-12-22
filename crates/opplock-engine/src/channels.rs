@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, O
 
 use crossbeam_utils::CachePadded;
 use opplock_core::{
-    AppConfig, DriftSnapshot, Drivetrain, HapticBackend, InputBackend, PacingMode, TelemetryFrame,
+    AppConfig, CarKind, DriftSnapshot, Drivetrain, HapticBackend, InputBackend, PacingMode,
+    TelemetryFrame,
 };
 use opplock_win::{ForzaTitle, PadSource, VirtualXboxPad};
 
@@ -356,6 +357,7 @@ pub struct TelemetrySnapshot {
     pub drift: DriftSnapshot,
     pub rpm_top: f32,
     pub car_name: FixedStr<64>,
+    pub car_kind: CarKind,
     pub udp_port: u16,
 }
 
@@ -423,6 +425,7 @@ pub struct UiSnapshot {
     pub car_name: FixedStr<64>,
     pub pacing_mode: PacingMode,
     pub drivetrain: Drivetrain,
+    pub car_kind: CarKind,
     pub pad_backend: Option<InputBackend>,
     pub game_title: Option<ForzaTitle>,
     pub gear: u8,
@@ -487,6 +490,7 @@ impl Default for UiSnapshot {
             car_name: FixedStr::new(),
             pacing_mode: PacingMode::Ultra,
             drivetrain: Drivetrain::Unknown,
+            car_kind: CarKind::Unknown,
             pad_backend: None,
             game_title: None,
             gear: 0,

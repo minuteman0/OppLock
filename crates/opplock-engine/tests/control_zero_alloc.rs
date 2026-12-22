@@ -86,6 +86,7 @@ fn ten_thousand_control_runtime_ticks_perform_zero_heap_allocations() {
                 drift: drift_snap,
                 rpm_top: 8000.0,
                 car_name,
+                car_kind: opplock_core::CarKind::Rwd,
                 udp_port: 21337,
             });
         }

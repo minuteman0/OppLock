@@ -14,10 +14,13 @@ pub use buttons::{
     ButtonRouter, GamepadReport, RawGamepadInput, apply_game_deadzone, normalize_stick_i16,
     steer_to_i16,
 };
-pub use cars::{CarCatalog, Drivetrain, class_name, drivetrain_name};
+pub use cars::{
+    CarCatalog, CarKind, Drivetrain, class_name, drivetrain_name, is_formula_drift_ordinal,
+    name_contains_formula_drift,
+};
 pub use config::{
-    ActiveConfig, AppConfig, FfbTuning, InputBackend, PacingMode, SharedPadPolicy, ThemeMode,
-    WindowGeometry, snap_control_hz,
+    ActiveConfig, AppConfig, CarStrength, FfbTuning, InputBackend, PacingMode, SharedPadPolicy,
+    ThemeMode, WindowGeometry, gain_from_shown, shown_from_gain, snap_control_hz,
 };
 pub use drift::{DriftSnapshot, DriftTracker};
 pub use ffb::{FfbTelemetry, VirtualFfbWheel};
