@@ -16,8 +16,8 @@ pub use buttons::{
 };
 pub use cars::{CarCatalog, Drivetrain, class_name, drivetrain_name};
 pub use config::{
-    ActiveConfig, AppConfig, FfbTuning, InputBackend, PacingMode, Preset, SharedPadPolicy,
-    ThemeMode, WindowGeometry, builtin_presets, snap_control_hz,
+    ActiveConfig, AppConfig, FfbTuning, InputBackend, PacingMode, SharedPadPolicy, ThemeMode,
+    WindowGeometry, snap_control_hz,
 };
 pub use drift::{DriftSnapshot, DriftTracker};
 pub use ffb::{FfbTelemetry, VirtualFfbWheel};

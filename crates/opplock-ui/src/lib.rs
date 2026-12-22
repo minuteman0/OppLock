@@ -1,8 +1,7 @@
 #![forbid(unsafe_code)]
-//! Native `egui` / `eframe` desktop GUI for `OppLock` (`opplock-ui`).
+//! Interface desktop nativa em `egui` / `eframe` para o `OppLock` (`opplock-ui`).
 //!
-//! Strictly `#![forbid(unsafe_code)]` — all hardware, kernel, and real-time threading
-//! concerns live behind `opplock-engine`.
+//! Todo o código inseguro, de hardware e de threads em tempo real fica atrás do `opplock-engine`.
 
 pub mod app;
 pub mod i18n;
@@ -11,11 +10,10 @@ pub mod theme;
 pub mod widgets;
 
 pub use app::{OppLockApp, build_app_icon};
-pub use i18n::{Language, Strings, strings_for};
+pub use i18n::{Strings, strings};
 pub use opplock_core;
 pub use opplock_engine;
 pub use state::{
-    AsyncDriverProbe, COLD_SAVE_DEBOUNCE, INTERACTION_ACTIVE_WINDOW, LaunchFlags, PrivilegeAction,
-    REPAINT_ACTIVE, REPAINT_IDLE, TuningScope, UiActions, UiState, UiTab, format_distance,
-    format_gear, format_latency_ns, parse_cli_args, primary_heal_action,
+    AssistStatus, COLD_SAVE_DEBOUNCE, INTERACTION_ACTIVE_WINDOW, LaunchFlags, Overlay,
+    REPAINT_ACTIVE, REPAINT_IDLE, SettingsSection, UiActions, UiState, parse_cli_args,
 };

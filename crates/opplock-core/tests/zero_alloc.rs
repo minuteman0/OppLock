@@ -77,6 +77,7 @@ fn ten_thousand_core_ticks_perform_zero_heap_allocations() {
         let (steer_x, _diag) = wheel.update(
             stick_x,
             &frame.telemetry,
+            frame.engine.drivetrain,
             frame.is_alive(now_ns),
             &cfg,
             0.004,

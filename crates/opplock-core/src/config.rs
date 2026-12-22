@@ -14,11 +14,14 @@ use crate::constants::{
     MIN_SPEED_DEFAULT, MIN_SPEED_MAX, MIN_SPEED_MIN, MIN_UDP_PORT, RUMBLE_STRENGTH_DEFAULT,
     RUMBLE_STRENGTH_MAX, RUMBLE_STRENGTH_MIN, SELF_ALIGN_DEFAULT, SELF_ALIGN_MAX, SELF_ALIGN_MIN,
     SPEED_SENS_DEFAULT, SPEED_SENS_MAX, SPEED_SENS_MIN, STEER_EXPO_DEFAULT, STEER_EXPO_MAX,
-    STEER_EXPO_MIN, TRIGGER_HAPTICS_STRENGTH_DEFAULT, TRIGGER_HAPTICS_STRENGTH_MAX,
-    TRIGGER_HAPTICS_STRENGTH_MIN, UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN,
-    WHEEL_WEIGHT_DEFAULT, WHEEL_WEIGHT_MAX, WHEEL_WEIGHT_MIN, YAW_DAMPING_DEFAULT, YAW_DAMPING_MAX,
-    YAW_DAMPING_MIN,
+    STEER_EXPO_MIN, UI_SCALE_DEFAULT, WHEEL_WEIGHT_DEFAULT, WHEEL_WEIGHT_MAX, WHEEL_WEIGHT_MIN,
+    YAW_DAMPING_DEFAULT, YAW_DAMPING_MAX, YAW_DAMPING_MIN,
 };
+
+/// Bit flag in [`ActiveConfig::assist_flags`]: adapt assist strength to the detected drivetrain.
+pub const ASSIST_FLAG_AUTO_CAR_ADJUST: u8 = 0x01;
+/// Bit flag in [`ActiveConfig::assist_flags`]: in a slide the automatic countersteer takes over.
+pub const ASSIST_FLAG_CARX_OVERRIDE: u8 = 0x02;
 
 /// Live-configurable timer pacing precision for the real-time Control thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -78,7 +81,7 @@ pub enum InputBackend {
     Hid = 1,
 }
 
-/// Desktop UI color theme preference.
+/// Desktop UI color theme preference (kept for the future white theme; fixed to Dark for now).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum ThemeMode {
@@ -88,28 +91,32 @@ pub enum ThemeMode {
 }
 
 /// User-facing Virtual FFB Wheel tuning parameters (cold representation).
+///
+/// Only five fields are exposed in the minimalist UI (`self_align`, `yaw_damping`,
+/// `steer_expo`, `driver_grip`, `min_speed`); the remaining dynamics are fixed internally
+/// to their tuned defaults by [`AppConfig::sanitize`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FfbTuning {
-    /// Self-aligning caster torque strength (`0..=100%`).
+    /// Assist strength: self-aligning caster torque strength (`0..=100%`).
     pub self_align: f32,
-    /// Yaw gyro damping strength (`0..=100%`).
+    /// Self-centering: yaw gyro damping strength (`0..=100%`).
     pub yaw_damping: f32,
-    /// Virtual wheel rotational inertia (`0..=100%`).
+    /// Virtual wheel rotational inertia (`0..=100%`, fixed internally).
     pub wheel_weight: f32,
-    /// Driver hand spring stiffness (`0..=100%`).
+    /// Steering response: driver hand spring stiffness (`0..=100%`).
     pub driver_grip: f32,
     /// Minimum speed below which FFB torques fade to zero (`0..=120 km/h`).
     pub min_speed: f32,
-    /// UDP latency lead compensation (`0..=120 ms`).
+    /// UDP latency lead compensation (`0..=120 ms`, fixed internally).
     pub lead_time_ms: f32,
-    /// Caster torque suppression under heavy braking (`0..=100%`).
+    /// Caster torque suppression under heavy braking (`0..=100%`, fixed internally).
     pub brake_release: f32,
-    /// Stick expo curve (`1.0..=2.5`, `1.0` = linear).
+    /// Steering curve: stick expo curve (`1.0..=2.5`, `1.0` = linear).
     pub steer_expo: f32,
-    /// Straight-line speed sensitivity attenuation (`0..=100%`).
+    /// Straight-line speed sensitivity attenuation (`0..=100%`, fixed internally).
     pub speed_sens: f32,
-    /// Forza inner steering deadzone compensation (`0..=25%`).
+    /// Forza inner steering deadzone compensation (`0..=25%`, fixed internally).
     pub game_dz: f32,
 }
 
@@ -198,68 +205,15 @@ impl FfbTuning {
         );
         self.game_dz = clamp_or_default(self.game_dz, GAME_DZ_MIN, GAME_DZ_MAX, GAME_DZ_DEFAULT);
     }
-}
 
-/// Named Virtual FFB preset saved in `AppConfig`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Preset {
-    pub name: String,
-    pub tuning: FfbTuning,
-}
-
-/// Built-in default presets for common Horizon driving styles.
-pub fn builtin_presets() -> Vec<Preset> {
-    vec![
-        Preset {
-            name: "Balanced".to_string(),
-            tuning: FfbTuning::default(),
-        },
-        Preset {
-            name: "Drift Smooth".to_string(),
-            tuning: FfbTuning {
-                self_align: 76.0,
-                yaw_damping: 74.0,
-                wheel_weight: 55.0,
-                driver_grip: 78.0,
-                min_speed: 10.0,
-                lead_time_ms: 60.0,
-                brake_release: 45.0,
-                steer_expo: 1.40,
-                speed_sens: 0.0,
-                game_dz: 24.0,
-            },
-        },
-        Preset {
-            name: "Drift Snappy".to_string(),
-            tuning: FfbTuning {
-                self_align: 82.0,
-                yaw_damping: 60.0,
-                wheel_weight: 22.0,
-                driver_grip: 88.0,
-                min_speed: 10.0,
-                lead_time_ms: 60.0,
-                brake_release: 50.0,
-                steer_expo: 1.20,
-                speed_sens: 0.0,
-                game_dz: 24.0,
-            },
-        },
-        Preset {
-            name: "Grip / Touge".to_string(),
-            tuning: FfbTuning {
-                self_align: 48.0,
-                yaw_damping: 72.0,
-                wheel_weight: 30.0,
-                driver_grip: 92.0,
-                min_speed: 20.0,
-                lead_time_ms: 45.0,
-                brake_release: 60.0,
-                steer_expo: 1.25,
-                speed_sens: 20.0,
-                game_dz: 24.0,
-            },
-        },
-    ]
+    /// Forces the advanced dynamics that are no longer user-configurable to their tuned defaults.
+    pub fn lock_hidden_defaults(&mut self) {
+        self.wheel_weight = WHEEL_WEIGHT_DEFAULT;
+        self.lead_time_ms = LEAD_TIME_MS_DEFAULT;
+        self.brake_release = BRAKE_RELEASE_DEFAULT;
+        self.speed_sens = SPEED_SENS_DEFAULT;
+        self.game_dz = GAME_DZ_DEFAULT;
+    }
 }
 
 /// Remembered desktop window position and size.
@@ -277,8 +231,8 @@ impl Default for WindowGeometry {
         Self {
             x: None,
             y: None,
-            width: 540.0,
-            height: 760.0,
+            width: 460.0,
+            height: 560.0,
         }
     }
 }
@@ -286,8 +240,8 @@ impl Default for WindowGeometry {
 impl WindowGeometry {
     /// Clamps window dimensions to sensible on-screen limits.
     pub fn sanitize(&mut self) {
-        self.width = clamp_or_default(self.width, 400.0, 3840.0, 540.0);
-        self.height = clamp_or_default(self.height, 480.0, 2160.0, 760.0);
+        self.width = clamp_or_default(self.width, 400.0, 3840.0, 460.0);
+        self.height = clamp_or_default(self.height, 480.0, 2160.0, 560.0);
         if self.x.is_some_and(|v| !v.is_finite()) {
             self.x = None;
         }
@@ -315,33 +269,27 @@ pub const fn snap_control_hz(hz: u16) -> u16 {
 }
 
 /// Cold application configuration persisted to `%APPDATA%\OppLock\settings.json`.
+///
+/// The minimalist UI exposes only:
+/// - `enabled` (master assist switch)
+/// - `tuning` (`self_align`, `yaw_damping`, `steer_expo`, `driver_grip`, `min_speed`)
+/// - `auto_car_adjust` (drivetrain-adaptive assist strength)
+/// - `carx_override` (countersteer takes over in a slide)
+/// - `udp_port` (Settings → Telemetry)
+/// - `rumble` / `rumble_strength` (Settings → Vibration)
+///
+/// Older `settings.json` files remain compatible: unknown keys are ignored and only the
+/// recognized fields are migrated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub enabled: bool,
     pub udp_port: u16,
-    pub control_hz: u16,
-    pub pacing_mode: PacingMode,
     pub rumble: bool,
     pub rumble_strength: f32,
-    pub trigger_haptics: bool,
-    pub trigger_haptics_strength: f32,
-    pub auto_hide: bool,
-    pub input_backend: InputBackend,
-    pub shared_pad_policy: SharedPadPolicy,
-    pub passthrough_mask: u16,
+    pub auto_car_adjust: bool,
+    pub carx_override: bool,
     pub tuning: FfbTuning,
-    pub drivetrain_overrides_enabled: bool,
-    pub rwd_override: Option<FfbTuning>,
-    pub awd_override: Option<FfbTuning>,
-    pub fwd_override: Option<FfbTuning>,
-    pub presets: Vec<Preset>,
-    pub active_preset: String,
-    pub hidhide_allowlist: Vec<String>,
-    pub theme: ThemeMode,
-    pub ui_scale: f32,
-    pub language: String,
-    pub debug_csv: bool,
     pub odometer_m: f64,
     pub window: WindowGeometry,
 }
@@ -351,28 +299,11 @@ impl Default for AppConfig {
         Self {
             enabled: true,
             udp_port: DEFAULT_UDP_PORT,
-            control_hz: DEFAULT_CONTROL_HZ,
-            pacing_mode: PacingMode::Ultra,
             rumble: true,
             rumble_strength: RUMBLE_STRENGTH_DEFAULT,
-            trigger_haptics: true,
-            trigger_haptics_strength: TRIGGER_HAPTICS_STRENGTH_DEFAULT,
-            auto_hide: true,
-            input_backend: InputBackend::XInput,
-            shared_pad_policy: SharedPadPolicy::SteerOnly,
-            passthrough_mask: DEFAULT_PASSTHROUGH_MASK,
+            auto_car_adjust: true,
+            carx_override: false,
             tuning: FfbTuning::default(),
-            drivetrain_overrides_enabled: false,
-            rwd_override: None,
-            awd_override: None,
-            fwd_override: None,
-            presets: builtin_presets(),
-            active_preset: "Balanced".to_string(),
-            hidhide_allowlist: Vec::new(),
-            theme: ThemeMode::Dark,
-            ui_scale: UI_SCALE_DEFAULT,
-            language: "en".to_string(),
-            debug_csv: false,
             odometer_m: 0.0,
             window: WindowGeometry::default(),
         }
@@ -383,107 +314,36 @@ impl AppConfig {
     /// Clamps and repairs all fields after deserialization or user edits.
     pub fn sanitize(&mut self) {
         self.udp_port = self.udp_port.clamp(MIN_UDP_PORT, MAX_UDP_PORT);
-        self.control_hz = snap_control_hz(self.control_hz);
         self.rumble_strength = clamp_or_default(
             self.rumble_strength,
             RUMBLE_STRENGTH_MIN,
             RUMBLE_STRENGTH_MAX,
             RUMBLE_STRENGTH_DEFAULT,
         );
-        self.trigger_haptics_strength = clamp_or_default(
-            self.trigger_haptics_strength,
-            TRIGGER_HAPTICS_STRENGTH_MIN,
-            TRIGGER_HAPTICS_STRENGTH_MAX,
-            TRIGGER_HAPTICS_STRENGTH_DEFAULT,
-        );
-        self.ui_scale =
-            clamp_or_default(self.ui_scale, UI_SCALE_MIN, UI_SCALE_MAX, UI_SCALE_DEFAULT);
         self.tuning.sanitize();
-        if let Some(t) = &mut self.rwd_override {
-            t.sanitize();
-        }
-        if let Some(t) = &mut self.awd_override {
-            t.sanitize();
-        }
-        if let Some(t) = &mut self.fwd_override {
-            t.sanitize();
-        }
-        for preset in &mut self.presets {
-            preset.tuning.sanitize();
-        }
-        if self.presets.is_empty() {
-            self.presets = builtin_presets();
-        }
+        self.tuning.lock_hidden_defaults();
         if !self.odometer_m.is_finite() || self.odometer_m < 0.0 {
             self.odometer_m = 0.0;
-        }
-        if self.language.is_empty() {
-            self.language = "en".to_string();
         }
         self.window.sanitize();
     }
 
-    /// Resolves the active [`FfbTuning`] for the given drivetrain (applying overrides if enabled).
-    pub fn effective_tuning(&self, drivetrain: Drivetrain) -> FfbTuning {
-        if self.drivetrain_overrides_enabled {
-            let override_tuning = match drivetrain {
-                Drivetrain::Rwd => self.rwd_override,
-                Drivetrain::Awd => self.awd_override,
-                Drivetrain::Fwd => self.fwd_override,
-                Drivetrain::Unknown => None,
-            };
-            if let Some(t) = override_tuning {
-                return t;
-            }
-        }
-        self.tuning
-    }
-
-    /// Applies a named preset into `self.tuning` if found. Returns `true` when applied.
-    pub fn apply_preset(&mut self, name: &str) -> bool {
-        if let Some(preset) = self.presets.iter().find(|p| p.name == name) {
-            self.tuning = preset.tuning;
-            self.tuning.sanitize();
-            self.active_preset = preset.name.clone();
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Saves the current `self.tuning` under `name`, updating an existing preset or adding a new one.
-    pub fn save_preset(&mut self, name: impl Into<String>) {
-        let name = name.into();
-        let mut tuning = self.tuning;
-        tuning.sanitize();
-        if let Some(existing) = self.presets.iter_mut().find(|p| p.name == name) {
-            existing.tuning = tuning;
-        } else {
-            self.presets.push(Preset {
-                name: name.clone(),
-                tuning,
-            });
-        }
-        self.active_preset = name;
-    }
-
     /// Compiles this cold configuration into a cache-line-aligned [`ActiveConfig`] snapshot.
-    pub fn to_active_config(
-        &self,
-        drivetrain: Drivetrain,
-        physical_pad_cloaked: bool,
-    ) -> ActiveConfig {
-        let tuning = self.effective_tuning(drivetrain);
+    ///
+    /// Trigger haptics, input backend, auto-hide, loop pacing, and shared-pad policy are
+    /// fixed to `OppLock`'s tuned defaults and are not user-configurable.
+    pub fn to_active_config(&self, physical_pad_cloaked: bool) -> ActiveConfig {
         ActiveConfig::from_tuning(
-            tuning,
+            self.tuning,
             self.enabled,
             self.rumble,
             self.rumble_strength,
-            self.shared_pad_policy,
-            self.passthrough_mask,
+            SharedPadPolicy::SteerOnly,
+            DEFAULT_PASSTHROUGH_MASK,
             physical_pad_cloaked,
         )
-        .with_trigger_haptics(self.trigger_haptics, self.trigger_haptics_strength)
+        .with_assist_modes(self.auto_car_adjust, self.carx_override)
+        .with_trigger_haptics(false, 0.0)
     }
 }
 
@@ -532,6 +392,8 @@ pub struct ActiveConfig {
     pub trigger_haptics_enabled: bool,
     /// Whether `HidHide` is actively cloaking the physical pad (full controller passthrough).
     pub physical_pad_cloaked: bool,
+    /// Bit flags (`ASSIST_FLAG_AUTO_CAR_ADJUST`, `ASSIST_FLAG_CARX_OVERRIDE`).
+    pub assist_flags: u8,
 }
 
 const _: () = {
@@ -604,13 +466,14 @@ impl ActiveConfig {
             min_speed_kmh: tuning.min_speed,
             game_dz_frac: tuning.game_dz * 0.01,
             rumble_scale,
-            trigger_haptics_scale: TRIGGER_HAPTICS_STRENGTH_DEFAULT * 0.01,
+            trigger_haptics_scale: 0.0,
             passthrough_mask,
             shared_pad_policy,
             enabled,
             rumble_enabled,
-            trigger_haptics_enabled: true,
+            trigger_haptics_enabled: false,
             physical_pad_cloaked,
+            assist_flags: 0,
         }
     }
 
@@ -619,12 +482,51 @@ impl ActiveConfig {
     pub fn with_trigger_haptics(mut self, enabled: bool, strength_pct: f32) -> Self {
         let clamped = clamp_or_default(
             strength_pct,
-            TRIGGER_HAPTICS_STRENGTH_MIN,
-            TRIGGER_HAPTICS_STRENGTH_MAX,
-            TRIGGER_HAPTICS_STRENGTH_DEFAULT,
+            crate::constants::TRIGGER_HAPTICS_STRENGTH_MIN,
+            crate::constants::TRIGGER_HAPTICS_STRENGTH_MAX,
+            crate::constants::TRIGGER_HAPTICS_STRENGTH_DEFAULT,
         );
         self.trigger_haptics_enabled = enabled;
         self.trigger_haptics_scale = if enabled { clamped * 0.01 } else { 0.0 };
         self
     }
+
+    /// Enables or disables the minimalist assist modes carried in `assist_flags`.
+    #[must_use]
+    pub const fn with_assist_modes(mut self, auto_car_adjust: bool, carx_override: bool) -> Self {
+        let mut flags =
+            self.assist_flags & !(ASSIST_FLAG_AUTO_CAR_ADJUST | ASSIST_FLAG_CARX_OVERRIDE);
+        if auto_car_adjust {
+            flags |= ASSIST_FLAG_AUTO_CAR_ADJUST;
+        }
+        if carx_override {
+            flags |= ASSIST_FLAG_CARX_OVERRIDE;
+        }
+        self.assist_flags = flags;
+        self
+    }
+
+    /// Returns `true` when drivetrain-adaptive assist strength is enabled.
+    #[inline]
+    pub const fn auto_car_adjust(&self) -> bool {
+        (self.assist_flags & ASSIST_FLAG_AUTO_CAR_ADJUST) != 0
+    }
+
+    /// Returns `true` when the automatic countersteer takes over during a slide.
+    #[inline]
+    pub const fn carx_override(&self) -> bool {
+        (self.assist_flags & ASSIST_FLAG_CARX_OVERRIDE) != 0
+    }
+}
+
+/// The default timer pacing mode used internally (not user-configurable).
+pub const FIXED_PACING_MODE: PacingMode = PacingMode::Ultra;
+/// The default control loop rate used internally (not user-configurable).
+pub const FIXED_CONTROL_HZ: u16 = DEFAULT_CONTROL_HZ;
+/// The fixed UI scale used by the minimalist desktop interface.
+pub const FIXED_UI_SCALE: f32 = UI_SCALE_DEFAULT;
+
+/// Returns the drivetrain label for status displays (kept for compatibility).
+pub const fn drivetrain_label(drivetrain: Drivetrain) -> &'static str {
+    drivetrain.as_str()
 }

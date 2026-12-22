@@ -89,8 +89,10 @@ fn ffb_exact_odd_symmetry() {
             ..Telemetry::default()
         };
 
-        let (out_pos, diag_pos) = wheel_pos.update(stick, &tm_pos, true, &cfg, dt);
-        let (out_neg, diag_neg) = wheel_neg.update(-stick, &tm_neg, true, &cfg, dt);
+        let (out_pos, diag_pos) =
+            wheel_pos.update(stick, &tm_pos, Drivetrain::Unknown, true, &cfg, dt);
+        let (out_neg, diag_neg) =
+            wheel_neg.update(-stick, &tm_neg, Drivetrain::Unknown, true, &cfg, dt);
 
         assert!(
             (out_pos + out_neg).abs() < 1e-5,
@@ -126,7 +128,7 @@ fn ffb_stability_and_multi_rate_convergence() {
                 brake: 0.0,
                 ..Telemetry::default()
             };
-            let (out, diag) = wheel.update(0.15, &tm, true, &cfg, dt);
+            let (out, diag) = wheel.update(0.15, &tm, Drivetrain::Unknown, true, &cfg, dt);
             assert!(out.is_finite() && (-1.0..=1.0).contains(&out));
             assert!(diag.omega.is_finite() && diag.omega.abs() < 100.0);
         }
@@ -158,7 +160,7 @@ fn ffb_end_stop_zero_windup() {
 
     // Drive hard into the +1.0 lock stop for 1 full second.
     for _ in 0..250 {
-        wheel.update(1.0, &tm, true, &cfg, dt);
+        wheel.update(1.0, &tm, Drivetrain::Unknown, true, &cfg, dt);
     }
     assert!((wheel.theta() - 1.0).abs() < 1e-6);
     assert_eq!(wheel.omega(), 0.0, "velocity must not wind up against stop");
@@ -170,7 +172,7 @@ fn ffb_end_stop_zero_windup() {
         yaw_rate: 0.0,
         ..Telemetry::default()
     };
-    let (next_theta, diag) = wheel.update(-1.0, &tm_calm, true, &cfg, dt);
+    let (next_theta, diag) = wheel.update(-1.0, &tm_calm, Drivetrain::Unknown, true, &cfg, dt);
     assert!(next_theta < 1.0, "wheel should leave +1.0 stop immediately");
     assert!(diag.omega < 0.0);
 }
@@ -210,7 +212,7 @@ fn ffb_caster_equilibrium_and_driver_override() {
     };
     let dt = 1.0 / 250.0;
     for _ in 0..500 {
-        wheel.update(0.0, &tm, true, &cfg, dt);
+        wheel.update(0.0, &tm, Drivetrain::Unknown, true, &cfg, dt);
     }
 
     assert!(
@@ -222,7 +224,7 @@ fn ffb_caster_equilibrium_and_driver_override() {
     // Driver override authority via variable hand impedance + pneumatic trail yield:
     // pushing stick right (+0.90) during a slide immediately gives strong initiation authority.
     for _ in 0..100 {
-        wheel.update(0.90, &tm, true, &cfg, dt);
+        wheel.update(0.90, &tm, Drivetrain::Unknown, true, &cfg, dt);
     }
     assert!(
         wheel.theta() > 0.65,
@@ -245,7 +247,7 @@ fn ffb_straight_line_crisp_response_and_zero_gain_neutrality() {
 
     // Straight-line step to +0.80 must reach >90% within 32 ms (zero centering fight).
     for _ in 0..8 {
-        wheel.update(0.80, &tm_straight, true, &cfg, dt);
+        wheel.update(0.80, &tm_straight, Drivetrain::Unknown, true, &cfg, dt);
     }
     assert!(
         wheel.theta() >= 0.72,
@@ -255,7 +257,7 @@ fn ffb_straight_line_crisp_response_and_zero_gain_neutrality() {
 
     // Full lock (+1.0) reaches 1.0 cleanly in straight-line driving.
     for _ in 0..25 {
-        wheel.update(1.0, &tm_straight, true, &cfg, dt);
+        wheel.update(1.0, &tm_straight, Drivetrain::Unknown, true, &cfg, dt);
     }
     assert!(
         wheel.theta() >= 0.99,
@@ -287,7 +289,7 @@ fn ffb_straight_line_crisp_response_and_zero_gain_neutrality() {
         ..Telemetry::default()
     };
     for _ in 0..200 {
-        wheel.update(0.50, &tm_slide, true, &zero_cfg, dt);
+        wheel.update(0.50, &tm_slide, Drivetrain::Unknown, true, &zero_cfg, dt);
     }
     assert!(
         (wheel.theta() - 0.50).abs() < 0.02,
@@ -312,7 +314,7 @@ fn ffb_tire_slip_balance_attenuates_understeer_and_preserves_oversteer() {
         ..Telemetry::default()
     };
     for _ in 0..250 {
-        wheel_over.update(0.0, &tm_oversteer, true, &cfg, dt);
+        wheel_over.update(0.0, &tm_oversteer, Drivetrain::Unknown, true, &cfg, dt);
     }
 
     // 2. Zero-slip telemetry (synthetic/unavailable): identical to oversteer (transparent).
@@ -323,7 +325,7 @@ fn ffb_tire_slip_balance_attenuates_understeer_and_preserves_oversteer() {
         ..tm_oversteer
     };
     for _ in 0..250 {
-        wheel_noslip.update(0.0, &tm_noslip, true, &cfg, dt);
+        wheel_noslip.update(0.0, &tm_noslip, Drivetrain::Unknown, true, &cfg, dt);
     }
     assert!(
         (wheel_over.theta() - wheel_noslip.theta()).abs() < 1e-4,
@@ -340,7 +342,7 @@ fn ffb_tire_slip_balance_attenuates_understeer_and_preserves_oversteer() {
         ..tm_oversteer
     };
     for _ in 0..250 {
-        wheel_under.update(0.0, &tm_understeer, true, &cfg, dt);
+        wheel_under.update(0.0, &tm_understeer, Drivetrain::Unknown, true, &cfg, dt);
     }
     assert!(
         wheel_under.theta().abs() < wheel_over.theta().abs() * 0.55,
@@ -362,13 +364,13 @@ fn ffb_bypass_and_nan_resilience() {
     };
 
     // Telemetry not alive -> exact bypass.
-    let (out, diag) = wheel.update(0.42, &tm, false, &cfg, 0.004);
+    let (out, diag) = wheel.update(0.42, &tm, Drivetrain::Unknown, false, &cfg, 0.004);
     assert!((out - 0.42).abs() < 1e-6);
     assert_eq!(diag.omega, 0.0);
 
     // Disabled -> exact bypass.
     cfg.enabled = false;
-    let (out, _) = wheel.update(-0.77, &tm, true, &cfg, 0.004);
+    let (out, _) = wheel.update(-0.77, &tm, Drivetrain::Unknown, true, &cfg, 0.004);
     assert!((out + 0.77).abs() < 1e-6);
 
     // NaN resilience when enabled.
@@ -380,7 +382,7 @@ fn ffb_bypass_and_nan_resilience() {
         brake: f32::NAN,
         ..Telemetry::default()
     };
-    let (out, diag) = wheel.update(f32::NAN, &bad_tm, true, &cfg, f32::NAN);
+    let (out, diag) = wheel.update(f32::NAN, &bad_tm, Drivetrain::Unknown, true, &cfg, f32::NAN);
     assert!(out.is_finite() && out == 0.0);
     assert!(diag.theta.is_finite() && diag.omega.is_finite());
 }
@@ -663,35 +665,62 @@ fn button_router_glitch_filter_shared_policies_and_deadzone() {
 }
 
 #[test]
-fn config_layout_sanitization_presets_overrides_and_catalog() {
+fn config_layout_sanitization_modes_and_catalog() {
     // ActiveConfig must occupy exactly one 64-byte cache line.
     assert_eq!(size_of::<ActiveConfig>(), 64);
     assert_eq!(align_of::<ActiveConfig>(), 64);
 
-    // Sanitization repairs NaN, out-of-range values, and snaps Hz.
+    // Sanitization repairs NaN, out-of-range values, and locks hidden dynamics to defaults.
     let mut cfg = AppConfig {
         udp_port: 80,
-        control_hz: 200,
         rumble_strength: f32::NAN,
-        ui_scale: 99.0,
         odometer_m: -50.0,
+        auto_car_adjust: false,
+        carx_override: true,
         tuning: FfbTuning {
             self_align: 500.0,
+            yaw_damping: -10.0,
             steer_expo: f32::INFINITY,
-            game_dz: -10.0,
-            ..FfbTuning::default()
+            driver_grip: 150.0,
+            min_speed: 500.0,
+            wheel_weight: 99.0,
+            lead_time_ms: 120.0,
+            brake_release: 0.0,
+            speed_sens: 100.0,
+            game_dz: 0.0,
         },
         ..AppConfig::default()
     };
     cfg.sanitize();
     assert_eq!(cfg.udp_port, 1024);
-    assert_eq!(cfg.control_hz, 250);
     assert_eq!(cfg.rumble_strength, 100.0);
-    assert_eq!(cfg.ui_scale, 2.0);
     assert_eq!(cfg.odometer_m, 0.0);
     assert_eq!(cfg.tuning.self_align, 100.0);
+    assert_eq!(cfg.tuning.yaw_damping, 0.0);
     assert_eq!(cfg.tuning.steer_expo, 1.30);
-    assert_eq!(cfg.tuning.game_dz, 0.0);
+    assert_eq!(cfg.tuning.driver_grip, 100.0);
+    assert_eq!(cfg.tuning.min_speed, 120.0);
+    // Advanced FFB dynamics are fixed internally (not user-configurable).
+    assert_eq!(cfg.tuning.wheel_weight, 40.0);
+    assert_eq!(cfg.tuning.lead_time_ms, 55.0);
+    assert_eq!(cfg.tuning.brake_release, 50.0);
+    assert_eq!(cfg.tuning.speed_sens, 0.0);
+    assert_eq!(cfg.tuning.game_dz, 24.0);
+
+    // Fixed infrastructure defaults compile into ActiveConfig.
+    let active = cfg.to_active_config(true);
+    assert!(active.physical_pad_cloaked);
+    assert!(!active.auto_car_adjust());
+    assert!(active.carx_override());
+    assert!(!active.trigger_haptics_enabled);
+    assert_eq!(active.trigger_haptics_scale, 0.0);
+    assert_eq!(active.shared_pad_policy, SharedPadPolicy::SteerOnly);
+    assert_eq!(active.passthrough_mask, 0);
+
+    // Default UDP port matches Forza Data Out's standard port.
+    assert_eq!(AppConfig::default().udp_port, 20777);
+    assert!(AppConfig::default().auto_car_adjust);
+    assert!(!AppConfig::default().carx_override);
 
     // Hz snapping & PacingMode margins.
     assert_eq!(snap_control_hz(50), 60);
@@ -701,24 +730,6 @@ fn config_layout_sanitization_presets_overrides_and_catalog() {
     assert_eq!(PacingMode::Eco.spin_margin_ns(), 0);
     assert_eq!(PacingMode::Balanced.spin_margin_ns(), 150_000);
     assert_eq!(PacingMode::Ultra.spin_margin_ns(), 500_000);
-
-    // Presets & per-drivetrain overrides.
-    assert!(cfg.apply_preset("Drift Smooth"));
-    assert_eq!(cfg.active_preset, "Drift Smooth");
-    cfg.tuning.self_align = 72.0;
-    cfg.save_preset("My Custom");
-    assert!(cfg.apply_preset("My Custom"));
-    assert_eq!(cfg.tuning.self_align, 72.0);
-
-    cfg.drivetrain_overrides_enabled = true;
-    cfg.rwd_override = Some(FfbTuning {
-        self_align: 80.0,
-        ..FfbTuning::default()
-    });
-    let rwd_active = cfg.to_active_config(Drivetrain::Rwd, true);
-    let all_wheel_active = cfg.to_active_config(Drivetrain::Awd, true);
-    assert!(rwd_active.k_caster > all_wheel_active.k_caster);
-    assert!(rwd_active.physical_pad_cloaked);
 
     // Serde JSON roundtrip.
     let json = serde_json::to_string(&cfg).expect("serialize AppConfig");
@@ -744,6 +755,190 @@ fn config_layout_sanitization_presets_overrides_and_catalog() {
     assert_eq!(drivetrain_name(1), "RWD");
     assert_eq!(drivetrain_name(2), "AWD");
     assert_eq!(drivetrain_name(0), "FWD");
+}
+
+#[test]
+fn auto_car_adjust_scales_strength_by_drivetrain_and_adapts_awd() {
+    let base = FfbTuning {
+        self_align: 72.0,
+        yaw_damping: 0.0,
+        driver_grip: 80.0,
+        min_speed: 0.0,
+        lead_time_ms: 0.0,
+        brake_release: 0.0,
+        steer_expo: 1.0,
+        speed_sens: 0.0,
+        game_dz: 0.0,
+        ..FfbTuning::default()
+    };
+    let cfg_auto = ActiveConfig::from_tuning(
+        base,
+        true,
+        true,
+        100.0,
+        SharedPadPolicy::SteerOnly,
+        0,
+        false,
+    )
+    .with_assist_modes(true, false);
+    let cfg_off = ActiveConfig::from_tuning(
+        base,
+        true,
+        true,
+        100.0,
+        SharedPadPolicy::SteerOnly,
+        0,
+        false,
+    )
+    .with_assist_modes(false, false);
+    let dt = 1.0 / 250.0;
+
+    let run = |cfg: &ActiveConfig, drivetrain: Drivetrain, beta: f32| -> f32 {
+        let mut wheel = VirtualFfbWheel::new();
+        let tm = Telemetry {
+            speed_mps: 30.0,
+            beta,
+            yaw_rate: 0.0,
+            ..Telemetry::default()
+        };
+        for _ in 0..400 {
+            wheel.update(0.0, &tm, drivetrain, true, cfg, dt);
+        }
+        wheel.theta()
+    };
+
+    // Steady 37 deg slide (deep enough for full AWD share).
+    let rwd = run(&cfg_auto, Drivetrain::Rwd, 0.65);
+    let fwd = run(&cfg_auto, Drivetrain::Fwd, 0.65);
+    let awd_deep = run(&cfg_auto, Drivetrain::Awd, 0.65);
+    assert!(rwd.abs() > 0.2, "RWD should countersteer, got {rwd}");
+    assert!(
+        fwd.abs() < rwd.abs() * 0.9,
+        "FWD should use reduced strength: fwd={fwd}, rwd={rwd}"
+    );
+    assert!(
+        (awd_deep - rwd).abs() < 0.03,
+        "AWD at deep angle should converge near full strength: awd={awd_deep}, rwd={rwd}"
+    );
+
+    // Shallow AWD angle uses the floor factor (85% of baseline).
+    let rwd_shallow = run(&cfg_auto, Drivetrain::Rwd, 0.10);
+    let awd_shallow = run(&cfg_auto, Drivetrain::Awd, 0.10);
+    assert!(
+        awd_shallow.abs() < rwd_shallow.abs() * 0.93,
+        "shallow AWD should be eased: awd_shallow={awd_shallow}, rwd_shallow={rwd_shallow}"
+    );
+
+    // With Auto car adjust off, every drivetrain uses the same global strength.
+    let fwd_off = run(&cfg_off, Drivetrain::Fwd, 0.65);
+    let rwd_off = run(&cfg_off, Drivetrain::Rwd, 0.65);
+    assert!(
+        (fwd_off - rwd_off).abs() < 1e-4,
+        "auto adjust off must keep a single global strength: {fwd_off} vs {rwd_off}"
+    );
+
+    // Drivetrain memory: after seeing AWD, an Unknown frame keeps the AWD adaptation.
+    let mut wheel = VirtualFfbWheel::new();
+    let tm_awd = Telemetry {
+        speed_mps: 30.0,
+        beta: 0.65,
+        yaw_rate: 0.0,
+        ..Telemetry::default()
+    };
+    for _ in 0..400 {
+        wheel.update(0.0, &tm_awd, Drivetrain::Awd, true, &cfg_auto, dt);
+    }
+    let before = wheel.theta();
+    for _ in 0..40 {
+        wheel.update(0.0, &tm_awd, Drivetrain::Unknown, true, &cfg_auto, dt);
+    }
+    assert!(
+        (wheel.theta() - before).abs() < 0.03,
+        "Unknown drivetrain should remember last known AWD mode: before={before}, after={}",
+        wheel.theta()
+    );
+}
+
+#[test]
+fn carx_override_takes_over_countersteer_during_slide() {
+    let base = FfbTuning {
+        self_align: 72.0,
+        yaw_damping: 0.0,
+        driver_grip: 80.0,
+        min_speed: 0.0,
+        lead_time_ms: 0.0,
+        brake_release: 0.0,
+        steer_expo: 1.0,
+        speed_sens: 0.0,
+        game_dz: 0.0,
+        ..FfbTuning::default()
+    };
+    let cfg_off = ActiveConfig::from_tuning(
+        base,
+        true,
+        true,
+        100.0,
+        SharedPadPolicy::SteerOnly,
+        0,
+        false,
+    )
+    .with_assist_modes(false, false);
+    let cfg_on = ActiveConfig::from_tuning(
+        base,
+        true,
+        true,
+        100.0,
+        SharedPadPolicy::SteerOnly,
+        0,
+        false,
+    )
+    .with_assist_modes(false, true);
+    let dt = 1.0 / 250.0;
+
+    let tm_slide = Telemetry {
+        speed_mps: 30.0,
+        beta: 0.45, // positive sideslip -> countersteer goes negative
+        yaw_rate: 0.0,
+        ..Telemetry::default()
+    };
+    let tm_straight = Telemetry {
+        speed_mps: 30.0,
+        beta: 0.0,
+        yaw_rate: 0.0,
+        ..Telemetry::default()
+    };
+
+    // Stick held INTO the slide (+0.85) while beta > 0 (countersteer is negative).
+    let mut wheel_off = VirtualFfbWheel::new();
+    let mut wheel_on = VirtualFfbWheel::new();
+    for _ in 0..400 {
+        wheel_off.update(0.85, &tm_slide, Drivetrain::Rwd, true, &cfg_off, dt);
+        wheel_on.update(0.85, &tm_slide, Drivetrain::Rwd, true, &cfg_on, dt);
+    }
+    assert!(
+        wheel_off.theta() > 0.4,
+        "ordinary assist yields to opposing stick, got {}",
+        wheel_off.theta()
+    );
+    assert!(
+        wheel_on.theta() < -0.2,
+        "sovereign countersteer must take over in a slide, got {}",
+        wheel_on.theta()
+    );
+
+    // Outside a slide (straight-line grip), both modes behave identically.
+    let mut wheel_off_s = VirtualFfbWheel::new();
+    let mut wheel_on_s = VirtualFfbWheel::new();
+    for _ in 0..100 {
+        wheel_off_s.update(0.6, &tm_straight, Drivetrain::Rwd, true, &cfg_off, dt);
+        wheel_on_s.update(0.6, &tm_straight, Drivetrain::Rwd, true, &cfg_on, dt);
+    }
+    assert!(
+        (wheel_off_s.theta() - wheel_on_s.theta()).abs() < 1e-4,
+        "override must not change straight-line steering: {} vs {}",
+        wheel_off_s.theta(),
+        wheel_on_s.theta()
+    );
 }
 
 #[test]

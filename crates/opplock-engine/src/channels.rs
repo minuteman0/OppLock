@@ -2,14 +2,12 @@
 //! latency histograms, and POD snapshot types for `opplock-engine`.
 
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 use crossbeam_utils::CachePadded;
 use opplock_core::{
-    ActiveConfig, AppConfig, DriftSnapshot, Drivetrain, HapticBackend, InputBackend, PacingMode,
-    TelemetryFrame,
+    AppConfig, DriftSnapshot, Drivetrain, HapticBackend, InputBackend, PacingMode, TelemetryFrame,
 };
 use opplock_win::{ForzaTitle, PadSource, VirtualXboxPad};
 
@@ -522,14 +520,10 @@ pub enum ControlCommand {
     SwapPad(PadSource),
     /// Updates `HighResPacer` rate and spin-tail margin live without restarting.
     SetLoopTiming { hz: u16, pacing_mode: PacingMode },
-    /// Applies or clears a Supervisor-computed [`ActiveConfig`] override (e.g., per-drivetrain).
-    SetConfigOverride(Option<ActiveConfig>),
     /// Replaces the virtual Xbox 360 output pad (or disconnects it).
     SetVirtualPad(Option<VirtualXboxPad>),
     /// Updates Supervisor health/driver/game metadata folded into [`UiSnapshot`].
     UpdateSupervisorStatus(SupervisorStatus),
-    /// Toggles streaming [`DebugSample`] records to the I/O Worker CSV writer.
-    SetDebugCsv(bool),
     /// Resets `VirtualFfbWheel` and `ButtonRouter`.
     ResetFfb,
     /// Resets compute and pacing latency histograms.
@@ -613,23 +607,12 @@ impl EngineEvent {
 /// Cold commands sent over `std::sync::mpsc` from UI / CLI to the Supervisor thread.
 #[derive(Debug)]
 pub enum EngineCmd {
-    /// Applies updated cold configuration (triggers persistence, port/timing/backend updates).
+    /// Applies updated cold configuration (triggers persistence and port updates).
     ApplyConfig(Box<AppConfig>),
     /// Live control loop rate & timer precision update.
     SetLoopTiming { hz: u16, pacing_mode: PacingMode },
     /// Live UDP listening port retune.
     SetUdpPort(u16),
-    /// Switches physical input backend (`XInput` / `Hid`).
-    SetInputBackend(InputBackend),
-    /// Enables or disables automatic `HidHide` cloaking.
-    SetAutoHide(bool),
-    /// Updates allowlisted executable paths for `HidHide`.
-    SetHidHideAllowlist(Vec<String>),
-    /// Toggles optional CSV debug trace recording.
-    SetDebugCsv {
-        enabled: bool,
-        path: Option<PathBuf>,
-    },
     /// Triggers native USB port cycling (`IOCTL_USB_HUB_CYCLE_PORT`) subject to cooldown.
     HealUsbNow,
     /// Resets the Virtual FFB Wheel and button router.
@@ -651,11 +634,6 @@ pub enum EngineCmd {
 pub enum IoCmd {
     /// Persists the full `AppConfig` atomically to `settings.json`.
     SaveConfig(Box<AppConfig>),
-    /// Starts or stops the CSV debug trace writer.
-    SetDebugCsv {
-        enabled: bool,
-        path: Option<PathBuf>,
-    },
     /// Forces an immediate flush of logs, CSV, and dirty odometer state.
     Flush,
     /// Stops the I/O Worker after draining remaining events.

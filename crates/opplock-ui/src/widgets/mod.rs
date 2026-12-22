@@ -1,7 +1,6 @@
-//! Modular UI widgets for `OppLock`'s cockpit, settings, and diagnostics views.
+//! Widgets da interface minimalista do `OppLock`.
 
+pub mod about;
 pub mod controls;
 pub mod header;
 pub mod settings;
-pub mod tiles;
-pub mod wheel_bar;

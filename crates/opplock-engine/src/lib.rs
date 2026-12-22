@@ -32,9 +32,7 @@ pub use opplock_win::{
     default_state_dir, signal_existing_to_quit,
 };
 
-use opplock_core::{
-    ActiveConfig, AppConfig, Drivetrain, InputBackend, PacingMode, snap_control_hz,
-};
+use opplock_core::{ActiveConfig, AppConfig, InputBackend, PacingMode, snap_control_hz};
 use opplock_win::{
     HighResPacer, NativeHidPad, PadSource, VirtualXboxPad, connected_slots, enumerate_hid_gamepads,
     install_emergency_cleanup_hooks, is_admin,
@@ -117,6 +115,10 @@ pub struct EngineOptions {
     pub debug_csv_path: Option<PathBuf>,
     /// When `true` (e.g. elevated handover via `--auto-heal`), triggers a USB heal on startup.
     pub auto_heal: bool,
+    /// Optional diagnostic control loop rate override (defaults to 250 Hz).
+    pub control_hz: Option<u16>,
+    /// Optional diagnostic timer precision override (defaults to Ultra).
+    pub pacing_mode: Option<PacingMode>,
 }
 
 impl Default for EngineOptions {
@@ -130,6 +132,8 @@ impl Default for EngineOptions {
             udp_port_override: None,
             debug_csv_path: None,
             auto_heal: false,
+            control_hz: None,
+            pacing_mode: None,
         }
     }
 }
@@ -152,18 +156,18 @@ impl EngineHandle {
         cfg.sanitize();
 
         let state_dir = opts.state_dir.unwrap_or_else(default_state_dir);
-        let pacer = HighResPacer::new(cfg.control_hz, cfg.pacing_mode)?;
+        let control_hz = opts
+            .control_hz
+            .map_or(opplock_core::constants::DEFAULT_CONTROL_HZ, snap_control_hz);
+        let pacing_mode = opts.pacing_mode.unwrap_or(PacingMode::Ultra);
+        let pacer = HighResPacer::new(control_hz, pacing_mode)?;
         let clock = pacer.clock();
 
         let bind_port = opts.udp_port_override.unwrap_or(cfg.udp_port);
         let udp_socket = udp::bind_telemetry_socket(opts.udp_bind_ip, bind_port)?;
         let actual_udp_port = udp_socket.local_addr().map_or(bind_port, |a| a.port());
 
-        let shared = Arc::new(SharedAtomics::new(
-            actual_udp_port,
-            cfg.control_hz,
-            cfg.pacing_mode,
-        ));
+        let shared = Arc::new(SharedAtomics::new(actual_udp_port, control_hz, pacing_mode));
 
         let elevated = is_admin();
         let (mut virtual_pad, excluded_virtual_ids) = if opts.dry_run {
@@ -183,16 +187,16 @@ impl EngineHandle {
         let (initial_pad, initial_rumble, initial_pad_slot, initial_pad_backend) = if opts.dry_run {
             (PadSource::None, RumbleTarget::None, None, None)
         } else {
-            probe_initial_pad(cfg.input_backend, vigem_slot)
+            probe_initial_pad(InputBackend::XInput, vigem_slot)
         };
 
-        let initial_active_cfg = cfg.to_active_config(Drivetrain::Unknown, false);
+        let initial_active_cfg = cfg.to_active_config(false);
         let (active_cfg_tx, active_cfg_rx) = triple_buffer::triple_buffer(&initial_active_cfg);
         let (telemetry_tx, telemetry_rx) =
             triple_buffer::triple_buffer(&TelemetrySnapshot::default());
         let (ui_tx, ui_rx) = triple_buffer::triple_buffer(&UiSnapshot {
-            target_hz: cfg.control_hz,
-            pacing_mode: cfg.pacing_mode,
+            target_hz: control_hz,
+            pacing_mode,
             udp_port: actual_udp_port,
             is_admin: elevated,
             enabled: cfg.enabled,
@@ -211,7 +215,7 @@ impl EngineHandle {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (io_tx, io_rx) = mpsc::channel();
 
-        let debug_csv_enabled = cfg.debug_csv || opts.debug_csv_path.is_some();
+        let debug_csv_enabled = opts.debug_csv_path.is_some();
         let initial_csv_path = if debug_csv_enabled {
             Some(
                 opts.debug_csv_path
@@ -273,8 +277,8 @@ impl EngineHandle {
             cmd_rx: control_cmd_rx,
             event_tx: ctrl_ev_tx,
             shared: Arc::clone(&shared),
-            initial_hz: cfg.control_hz,
-            initial_pacing: cfg.pacing_mode,
+            initial_hz: control_hz,
+            initial_pacing: pacing_mode,
             is_admin: elevated,
             debug_csv: debug_csv_enabled,
         });
@@ -333,12 +337,11 @@ impl EngineHandle {
     }
 
     /// Compiles and immediately publishes `cfg` lock-free to Control, then forwards cold updates
-    /// (timing, port, backend, auto-hide, persistence) to the Supervisor.
+    /// (UDP port, persistence) to the Supervisor.
     pub fn apply_config(&mut self, mut cfg: AppConfig) -> EngineResult<()> {
         cfg.sanitize();
         let cloaked = self.shared.physical_pad_cloaked.load(Ordering::Relaxed);
-        let dt = self.shared.drivetrain();
-        self.publish_active_config(cfg.to_active_config(dt, cloaked));
+        self.publish_active_config(cfg.to_active_config(cloaked));
         self.send_cmd(EngineCmd::ApplyConfig(Box::new(cfg)))
     }
 

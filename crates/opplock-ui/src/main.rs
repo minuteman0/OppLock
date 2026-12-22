@@ -1,8 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
-//! `opplock.exe` native desktop entry point with CLI diagnostic flags (`--dry-run`,
-//! `--synthetic`, `--hz`, `--pacing`, `--port`, `--check-drivers`, `--heal-usb-only`,
-//! `--auto-heal`) and seamless `SingletonGuard` elevation handover.
+//! Ponto de entrada do `opplock.exe` (interface nativa) com flags de diagnóstico
+//! (`--dry-run`, `--synthetic`, `--hz`, `--pacing`, `--port`, `--check-drivers`,
+//! `--heal-usb-only`, `--auto-heal`) e handover de instância elevada.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::process::ExitCode;
@@ -21,19 +21,19 @@ use opplock_ui::{LaunchFlags, OppLockApp, build_app_icon, parse_cli_args};
 
 fn print_help() {
     println!(
-        "OppLock v{} — Real-Time Virtual Force-Feedback Countersteer Engine\n\n\
-         USAGE:\n\
-         \topplock.exe [OPTIONS]\n\n\
-         OPTIONS:\n\
-         \t--dry-run                Run UI & engine without ViGEmBus, HidHide, or physical pad\n\
-         \t--synthetic              Generate 60 Hz synthetic Forza UDP telemetry for live preview\n\
-         \t--hz <60|125|250|500>    Override control loop rate (Hz)\n\
-         \t--pacing <mode>          Override timer precision (eco | balanced | ultra)\n\
-         \t--port <u16>             Override Forza UDP telemetry port\n\
-         \t--check-drivers          Probe ViGEmBus & HidHide installation and exit\n\
-         \t--heal-usb-only          Cycle physical USB gamepad ports and exit (Admin)\n\
-         \t--auto-heal              Take over from existing instance and run USB heal on startup\n\
-         \t-h, --help               Show this help text",
+        "OppLock v{} — Contra-esterço Virtual com Force Feedback\n\n\
+         USO:\n\
+         \topplock.exe [OPÇÕES]\n\n\
+         OPÇÕES:\n\
+         \t--dry-run                Executa sem ViGEmBus, HidHide ou controle físico\n\
+         \t--synthetic              Gera telemetria UDP sintética do Forza a 60 Hz\n\
+         \t--hz <60|125|250|500>    Sobrescreve a taxa do loop de controle (Hz)\n\
+         \t--pacing <modo>          Sobrescreve a precisão do timer (eco | balanced | ultra)\n\
+         \t--port <u16>             Sobrescreve a porta UDP da telemetria\n\
+         \t--check-drivers          Verifica ViGEmBus e HidHide e sai\n\
+         \t--heal-usb-only          Cicla as portas USB dos controles e sai (Admin)\n\
+         \t--auto-heal              Assume de uma instância existente e cicla USB ao iniciar\n\
+         \t-h, --help               Mostra esta ajuda",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -67,19 +67,19 @@ fn run_cli_only(flags: &LaunchFlags) -> Option<ExitCode> {
         let _ = attach_parent_console();
         let report = probe_drivers();
         println!(
-            "Elevated (Admin): {}",
-            if is_process_elevated() { "yes" } else { "no" }
+            "Elevado (Admin): {}",
+            if is_process_elevated() { "sim" } else { "não" }
         );
         println!(
-            "ViGEmBus: installed={} version={} service={}",
+            "ViGEmBus: instalado={} versão={} serviço={}",
             report.vigem.installed,
-            report.vigem.version.as_deref().unwrap_or("unknown"),
+            report.vigem.version.as_deref().unwrap_or("desconhecida"),
             report.vigem.service_present
         );
         println!(
-            "HidHide:  installed={} version={} device_link={}",
+            "HidHide:  instalado={} versão={} device_link={}",
             report.hidhide.installed,
-            report.hidhide.version.as_deref().unwrap_or("unknown"),
+            report.hidhide.version.as_deref().unwrap_or("desconhecida"),
             report.hidhide.device_link_present
         );
         return Some(ExitCode::SUCCESS);
@@ -90,11 +90,11 @@ fn run_cli_only(flags: &LaunchFlags) -> Option<ExitCode> {
         return match run_usb_heal_only(None) {
             Ok(summary) => {
                 println!(
-                    "USB heal complete: cycled={} skipped_non_usb={} failed={}",
+                    "Ciclagem USB concluída: ciclados={} ignorados_não_usb={} falhas={}",
                     summary.cycled, summary.skipped_non_usb, summary.failed
                 );
                 for err in &summary.errors {
-                    eprintln!("  warn: {err}");
+                    eprintln!("  aviso: {err}");
                 }
                 Some(if summary.failed == 0 {
                     ExitCode::SUCCESS
@@ -103,7 +103,7 @@ fn run_cli_only(flags: &LaunchFlags) -> Option<ExitCode> {
                 })
             }
             Err(err) => {
-                eprintln!("USB heal failed: {err}");
+                eprintln!("Falha na ciclagem USB: {err}");
                 Some(ExitCode::FAILURE)
             }
         };
@@ -117,7 +117,7 @@ fn main() -> ExitCode {
         Ok(f) => f,
         Err(msg) => {
             let _ = attach_parent_console();
-            eprintln!("error: {msg}");
+            eprintln!("erro: {msg}");
             return ExitCode::from(2);
         }
     };
@@ -134,12 +134,14 @@ fn main() -> ExitCode {
             Ok(guard) => Some(guard),
             Err(WinError::AlreadyRunning) => {
                 let _ = attach_parent_console();
-                eprintln!("OppLock is already running.");
+                eprintln!("O OppLock já está em execução.");
                 return ExitCode::SUCCESS;
             }
             Err(err) => {
                 let _ = attach_parent_console();
-                eprintln!("Warning: could not acquire singleton mutex ({err}); continuing.");
+                eprintln!(
+                    "Aviso: não foi possível obter o mutex de instância única ({err}); continuando."
+                );
                 None
             }
         }
@@ -151,12 +153,6 @@ fn main() -> ExitCode {
     } else {
         load_settings(&state_dir)
     };
-    if let Some(hz) = flags.hz {
-        cfg.control_hz = hz;
-    }
-    if let Some(pacing) = flags.pacing {
-        cfg.pacing_mode = pacing;
-    }
     if let Some(port) = flags.port {
         cfg.udp_port = port;
     }
@@ -175,19 +171,21 @@ fn main() -> ExitCode {
         udp_port_override: None,
         debug_csv_path: None,
         auto_heal: flags.auto_heal,
+        control_hz: flags.hz,
+        pacing_mode: flags.pacing,
     }) {
         Ok(handle) => handle,
         Err(err) => {
             let _ = attach_parent_console();
-            eprintln!("Failed to start OppLock engine: {err}");
+            eprintln!("Falha ao iniciar o motor do OppLock: {err}");
             return ExitCode::FAILURE;
         }
     };
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("OppLock — Virtual FFB Countersteer")
+        .with_title("OppLock")
         .with_inner_size([cfg.window.width, cfg.window.height])
-        .with_min_inner_size([460.0, 560.0])
+        .with_min_inner_size([400.0, 520.0])
         .with_icon(Arc::new(build_app_icon()));
 
     if let (Some(x), Some(y)) = (cfg.window.x, cfg.window.y) {
@@ -213,7 +211,7 @@ fn main() -> ExitCode {
 
     if let Err(err) = run_result {
         let _ = attach_parent_console();
-        eprintln!("OppLock UI exited with error: {err}");
+        eprintln!("A interface do OppLock encerrou com erro: {err}");
         return ExitCode::FAILURE;
     }
 
