@@ -1,6 +1,6 @@
 # OppLock
 
-[![CI & Windows Release](https://github.com/atluciano/OppLock/actions/workflows/ci.yml/badge.svg)](https://github.com/atluciano/OppLock/actions/workflows/ci.yml)
+[![CI & Windows Release](https://github.com/minuteman0/OppLock/actions/workflows/ci.yml/badge.svg)](https://github.com/minuteman0/OppLock/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6)
 ![Rust: 1.85+](https://img.shields.io/badge/Rust-1.85%2B-orange)
@@ -27,7 +27,7 @@ OppLock reads Forza's official **UDP Data Out** telemetry stream and simulates a
 
 ### 1. Install OppLock
 
-Download and run **`OppLock-<version>-Setup-x64.exe`** from [GitHub Releases](https://github.com/atluciano/OppLock/releases).
+Download and run **`OppLock-<version>-Setup-x64.exe`** from [GitHub Releases](https://github.com/minuteman0/OppLock/releases).
 The Setup wizard elevates once to install OppLock into `%ProgramFiles%\OppLock\` and silently installs the unmodified open-source Nefarius **ViGEmBus** and **HidHide** drivers if not already present.
 
 ### 2. Enable Telemetry in Forza Horizon

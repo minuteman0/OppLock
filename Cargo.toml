@@ -12,7 +12,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
-repository = "https://github.com/atluciano/OppLock"
+repository = "https://github.com/minuteman0/OppLock"
 
 [workspace.dependencies]
 opplock-core = { path = "crates/opplock-core" }
