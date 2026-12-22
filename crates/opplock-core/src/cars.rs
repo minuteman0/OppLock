@@ -41,6 +41,85 @@ impl Drivetrain {
     }
 }
 
+/// Car kind used by Auto car adjust (drivetrain plus Formula Drift detection).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum CarKind {
+    Fwd = 0,
+    Rwd = 1,
+    Awd = 2,
+    FormulaDrift = 3,
+    #[default]
+    Unknown = 4,
+}
+
+impl CarKind {
+    /// Maps a Forza drivetrain to a car kind.
+    pub const fn from_drivetrain(drivetrain: Drivetrain) -> Self {
+        match drivetrain {
+            Drivetrain::Fwd => Self::Fwd,
+            Drivetrain::Rwd => Self::Rwd,
+            Drivetrain::Awd => Self::Awd,
+            Drivetrain::Unknown => Self::Unknown,
+        }
+    }
+
+    /// Returns `true` when the kind is one of the known auto-adjust categories.
+    pub const fn is_known(self) -> bool {
+        !matches!(self, Self::Unknown)
+    }
+
+    /// Short label for diagnostics and UI.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fwd => "FWD",
+            Self::Rwd => "RWD",
+            Self::Awd => "AWD",
+            Self::FormulaDrift => "FD",
+            Self::Unknown => "---",
+        }
+    }
+
+    /// Default shown strength (0-100 scale) for this car kind.
+    pub const fn base_shown_strength(self) -> f32 {
+        use crate::constants::{
+            AUTO_CAR_AWD_SHOWN, AUTO_CAR_FD_SHOWN, AUTO_CAR_FWD_SHOWN, AUTO_CAR_RWD_SHOWN,
+        };
+        match self {
+            Self::Fwd => AUTO_CAR_FWD_SHOWN,
+            Self::Rwd | Self::Unknown => AUTO_CAR_RWD_SHOWN,
+            Self::Awd => AUTO_CAR_AWD_SHOWN,
+            Self::FormulaDrift => AUTO_CAR_FD_SHOWN,
+        }
+    }
+}
+
+/// Case-insensitive ASCII substring check for Formula Drift car names without allocating.
+pub fn name_contains_formula_drift(name: &str) -> bool {
+    const NEEDLE: &[u8] = b"formula drift";
+    let bytes = name.as_bytes();
+    if bytes.len() < NEEDLE.len() {
+        return false;
+    }
+    bytes.windows(NEEDLE.len()).any(|window| {
+        window
+            .iter()
+            .zip(NEEDLE.iter())
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+    })
+}
+
+/// Built-in Formula Drift car ordinals (used when no external car catalog is present).
+pub const FORMULA_DRIFT_ORDINALS: [i32; 13] = [
+    2996, 2997, 3000, 3003, 3037, 3232, 3249, 3400, 3411, 3523, 3524, 3551, 3744,
+];
+
+/// Returns `true` when the Forza car ordinal is a known Formula Drift car.
+pub fn is_formula_drift_ordinal(ordinal: i32) -> bool {
+    FORMULA_DRIFT_ORDINALS.contains(&ordinal)
+}
+
 /// Maps a Forza `CarClass` integer (`0..=7`) to its display label.
 pub const fn class_name(code: i32) -> &'static str {
     match code {

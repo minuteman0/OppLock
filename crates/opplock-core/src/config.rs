@@ -4,21 +4,19 @@
 use core::mem::{align_of, size_of};
 use serde::{Deserialize, Serialize};
 
-use crate::cars::Drivetrain;
+use crate::cars::{CarKind, Drivetrain};
 use crate::constants::{
-    BRAKE_RELEASE_DEFAULT, BRAKE_RELEASE_MAX, BRAKE_RELEASE_MIN, C_HYD_MAX, C_HYD_MIN,
-    CONTROL_HZ_STEPS, DEFAULT_CONTROL_HZ, DEFAULT_PASSTHROUGH_MASK, DEFAULT_UDP_PORT,
-    DRIVER_GRIP_DEFAULT, DRIVER_GRIP_MAX, DRIVER_GRIP_MIN, GAME_DZ_DEFAULT, GAME_DZ_MAX,
-    GAME_DZ_MIN, INERTIA_MAX, INERTIA_MIN, K_CASTER_MAX, K_CASTER_MIN, K_HAND_MAX, K_HAND_MIN,
-    K_YAW_MAX, K_YAW_MIN, LEAD_TIME_MS_DEFAULT, LEAD_TIME_MS_MAX, LEAD_TIME_MS_MIN, MAX_UDP_PORT,
-    MIN_SPEED_DEFAULT, MIN_SPEED_MAX, MIN_SPEED_MIN, MIN_UDP_PORT, RUMBLE_STRENGTH_DEFAULT,
-    RUMBLE_STRENGTH_MAX, RUMBLE_STRENGTH_MIN, SELF_ALIGN_DEFAULT, SELF_ALIGN_MAX, SELF_ALIGN_MIN,
-    SPEED_SENS_DEFAULT, SPEED_SENS_MAX, SPEED_SENS_MIN, STEER_EXPO_DEFAULT, STEER_EXPO_MAX,
-    STEER_EXPO_MIN, UI_SCALE_DEFAULT, WHEEL_WEIGHT_DEFAULT, WHEEL_WEIGHT_MAX, WHEEL_WEIGHT_MIN,
-    YAW_DAMPING_DEFAULT, YAW_DAMPING_MAX, YAW_DAMPING_MIN,
+    AUTO_CAR_AWD_SHOWN, AUTO_CAR_FD_SHOWN, AUTO_CAR_FWD_SHOWN, AUTO_CAR_ROOM, AUTO_CAR_RWD_SHOWN,
+    CONTROL_HZ_STEPS, COUNTER_GAIN_DEFAULT, COUNTER_GAIN_MAX, COUNTER_GAIN_MIN, DEFAULT_CONTROL_HZ,
+    DEFAULT_PASSTHROUGH_MASK, DEFAULT_UDP_PORT, GAME_DZ_FIXED_FRAC, GYRO_DEFAULT, GYRO_MAX,
+    GYRO_MIN, MAX_UDP_PORT, MIN_SPEED_DEFAULT, MIN_SPEED_MAX, MIN_SPEED_MIN, MIN_UDP_PORT,
+    REACTION_DEFAULT, REACTION_MAX, REACTION_MIN, RUMBLE_STRENGTH_DEFAULT, RUMBLE_STRENGTH_MAX,
+    RUMBLE_STRENGTH_MIN, STEER_CURVE_DEFAULT, STEER_CURVE_MAX, STEER_CURVE_MIN,
+    TRIGGER_HAPTICS_STRENGTH_DEFAULT, TRIGGER_HAPTICS_STRENGTH_MAX, TRIGGER_HAPTICS_STRENGTH_MIN,
+    UI_SCALE_DEFAULT,
 };
 
-/// Bit flag in [`ActiveConfig::assist_flags`]: adapt assist strength to the detected drivetrain.
+/// Bit flag in [`ActiveConfig::assist_flags`]: adapt assist strength to the detected car kind.
 pub const ASSIST_FLAG_AUTO_CAR_ADJUST: u8 = 0x01;
 /// Bit flag in [`ActiveConfig::assist_flags`]: in a slide the automatic countersteer takes over.
 pub const ASSIST_FLAG_CARX_OVERRIDE: u8 = 0x02;
@@ -90,49 +88,30 @@ pub enum ThemeMode {
     Light = 1,
 }
 
-/// User-facing Virtual FFB Wheel tuning parameters (cold representation).
-///
-/// Only five fields are exposed in the minimalist UI (`self_align`, `yaw_damping`,
-/// `steer_expo`, `driver_grip`, `min_speed`); the remaining dynamics are fixed internally
-/// to their tuned defaults by [`AppConfig::sanitize`].
+/// User-facing drift assist tuning parameters (same ranges/defaults as the FH5 assist).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FfbTuning {
-    /// Assist strength: self-aligning caster torque strength (`0..=100%`).
-    pub self_align: f32,
-    /// Self-centering: yaw gyro damping strength (`0..=100%`).
-    pub yaw_damping: f32,
-    /// Virtual wheel rotational inertia (`0..=100%`, fixed internally).
-    pub wheel_weight: f32,
-    /// Steering response: driver hand spring stiffness (`0..=100%`).
-    pub driver_grip: f32,
-    /// Minimum speed below which FFB torques fade to zero (`0..=120 km/h`).
+    /// Assist strength raw gain (`0..=120`, displayed as `0..=100%`).
+    pub counter_gain: f32,
+    /// Alignment / yaw gyro damping (`0..=1.5`, displayed as `0..=100%`).
+    pub gyro: f32,
+    /// Steering curve applied only while sliding (`0.2..=4.0`, `1.0` = linear).
+    pub steer_curve: f32,
+    /// Steering response / input smoothing (`0..=1.0`, displayed as `0..=100%`).
+    pub reaction: f32,
+    /// Minimum speed below which the assist fades to zero (`0..=100 km/h`).
     pub min_speed: f32,
-    /// UDP latency lead compensation (`0..=120 ms`, fixed internally).
-    pub lead_time_ms: f32,
-    /// Caster torque suppression under heavy braking (`0..=100%`, fixed internally).
-    pub brake_release: f32,
-    /// Steering curve: stick expo curve (`1.0..=2.5`, `1.0` = linear).
-    pub steer_expo: f32,
-    /// Straight-line speed sensitivity attenuation (`0..=100%`, fixed internally).
-    pub speed_sens: f32,
-    /// Forza inner steering deadzone compensation (`0..=25%`, fixed internally).
-    pub game_dz: f32,
 }
 
 impl Default for FfbTuning {
     fn default() -> Self {
         Self {
-            self_align: SELF_ALIGN_DEFAULT,
-            yaw_damping: YAW_DAMPING_DEFAULT,
-            wheel_weight: WHEEL_WEIGHT_DEFAULT,
-            driver_grip: DRIVER_GRIP_DEFAULT,
+            counter_gain: COUNTER_GAIN_DEFAULT,
+            gyro: GYRO_DEFAULT,
+            steer_curve: STEER_CURVE_DEFAULT,
+            reaction: REACTION_DEFAULT,
             min_speed: MIN_SPEED_DEFAULT,
-            lead_time_ms: LEAD_TIME_MS_DEFAULT,
-            brake_release: BRAKE_RELEASE_DEFAULT,
-            steer_expo: STEER_EXPO_DEFAULT,
-            speed_sens: SPEED_SENS_DEFAULT,
-            game_dz: GAME_DZ_DEFAULT,
         }
     }
 }
@@ -149,70 +128,105 @@ fn clamp_or_default(v: f32, min: f32, max: f32, default: f32) -> f32 {
 impl FfbTuning {
     /// Clamps every tuning field to its valid range, replacing non-finite values with defaults.
     pub fn sanitize(&mut self) {
-        self.self_align = clamp_or_default(
-            self.self_align,
-            SELF_ALIGN_MIN,
-            SELF_ALIGN_MAX,
-            SELF_ALIGN_DEFAULT,
+        self.counter_gain = clamp_or_default(
+            self.counter_gain,
+            COUNTER_GAIN_MIN,
+            COUNTER_GAIN_MAX,
+            COUNTER_GAIN_DEFAULT,
         );
-        self.yaw_damping = clamp_or_default(
-            self.yaw_damping,
-            YAW_DAMPING_MIN,
-            YAW_DAMPING_MAX,
-            YAW_DAMPING_DEFAULT,
+        self.gyro = clamp_or_default(self.gyro, GYRO_MIN, GYRO_MAX, GYRO_DEFAULT);
+        self.steer_curve = clamp_or_default(
+            self.steer_curve,
+            STEER_CURVE_MIN,
+            STEER_CURVE_MAX,
+            STEER_CURVE_DEFAULT,
         );
-        self.wheel_weight = clamp_or_default(
-            self.wheel_weight,
-            WHEEL_WEIGHT_MIN,
-            WHEEL_WEIGHT_MAX,
-            WHEEL_WEIGHT_DEFAULT,
-        );
-        self.driver_grip = clamp_or_default(
-            self.driver_grip,
-            DRIVER_GRIP_MIN,
-            DRIVER_GRIP_MAX,
-            DRIVER_GRIP_DEFAULT,
-        );
+        self.reaction =
+            clamp_or_default(self.reaction, REACTION_MIN, REACTION_MAX, REACTION_DEFAULT);
         self.min_speed = clamp_or_default(
             self.min_speed,
             MIN_SPEED_MIN,
             MIN_SPEED_MAX,
             MIN_SPEED_DEFAULT,
         );
-        self.lead_time_ms = clamp_or_default(
-            self.lead_time_ms,
-            LEAD_TIME_MS_MIN,
-            LEAD_TIME_MS_MAX,
-            LEAD_TIME_MS_DEFAULT,
-        );
-        self.brake_release = clamp_or_default(
-            self.brake_release,
-            BRAKE_RELEASE_MIN,
-            BRAKE_RELEASE_MAX,
-            BRAKE_RELEASE_DEFAULT,
-        );
-        self.steer_expo = clamp_or_default(
-            self.steer_expo,
-            STEER_EXPO_MIN,
-            STEER_EXPO_MAX,
-            STEER_EXPO_DEFAULT,
-        );
-        self.speed_sens = clamp_or_default(
-            self.speed_sens,
-            SPEED_SENS_MIN,
-            SPEED_SENS_MAX,
-            SPEED_SENS_DEFAULT,
-        );
-        self.game_dz = clamp_or_default(self.game_dz, GAME_DZ_MIN, GAME_DZ_MAX, GAME_DZ_DEFAULT);
+    }
+}
+
+/// Converts a displayed strength percentage (`0..=100`) into the raw counter gain (`0..=120`).
+pub const fn gain_from_shown(shown_percent: f32) -> f32 {
+    COUNTER_GAIN_MIN + (COUNTER_GAIN_MAX - COUNTER_GAIN_MIN) * shown_percent / 100.0
+}
+
+/// Converts raw counter gain (`0..=120`) into the displayed percentage (`0..=100`).
+pub const fn shown_from_gain(gain: f32) -> f32 {
+    (gain - COUNTER_GAIN_MIN) * 100.0 / (COUNTER_GAIN_MAX - COUNTER_GAIN_MIN)
+}
+
+/// Per-car-kind strength memory used while Auto car adjust is enabled (hidden internal state).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CarStrength {
+    pub fwd: f32,
+    pub rwd: f32,
+    pub awd: f32,
+    pub fd: f32,
+}
+
+impl Default for CarStrength {
+    fn default() -> Self {
+        Self {
+            fwd: AUTO_CAR_FWD_SHOWN,
+            rwd: AUTO_CAR_RWD_SHOWN,
+            awd: AUTO_CAR_AWD_SHOWN,
+            fd: AUTO_CAR_FD_SHOWN,
+        }
+    }
+}
+
+impl CarStrength {
+    fn base_for(kind: CarKind) -> f32 {
+        kind.base_shown_strength()
     }
 
-    /// Forces the advanced dynamics that are no longer user-configurable to their tuned defaults.
-    pub fn lock_hidden_defaults(&mut self) {
-        self.wheel_weight = WHEEL_WEIGHT_DEFAULT;
-        self.lead_time_ms = LEAD_TIME_MS_DEFAULT;
-        self.brake_release = BRAKE_RELEASE_DEFAULT;
-        self.speed_sens = SPEED_SENS_DEFAULT;
-        self.game_dz = GAME_DZ_DEFAULT;
+    fn clamp_for(v: f32, kind: CarKind) -> f32 {
+        let base = Self::base_for(kind);
+        clamp_or_default(v, base - AUTO_CAR_ROOM, base + AUTO_CAR_ROOM, base)
+    }
+
+    /// Clamps every per-kind strength to its base ±5 window.
+    pub fn sanitize(&mut self) {
+        self.fwd = Self::clamp_for(self.fwd, CarKind::Fwd);
+        self.rwd = Self::clamp_for(self.rwd, CarKind::Rwd);
+        self.awd = Self::clamp_for(self.awd, CarKind::Awd);
+        self.fd = Self::clamp_for(self.fd, CarKind::FormulaDrift);
+    }
+
+    /// Returns the shown strength (0-100) for `kind`.
+    pub fn get(&self, kind: CarKind) -> f32 {
+        match kind {
+            CarKind::Fwd => self.fwd,
+            CarKind::Rwd | CarKind::Unknown => self.rwd,
+            CarKind::Awd => self.awd,
+            CarKind::FormulaDrift => self.fd,
+        }
+    }
+
+    /// Sets the shown strength (0-100) for `kind`, clamped to its base ±5 window.
+    pub fn set(&mut self, kind: CarKind, shown: f32) {
+        let clamped = Self::clamp_for(shown, kind);
+        match kind {
+            CarKind::Fwd => self.fwd = clamped,
+            CarKind::Rwd => self.rwd = clamped,
+            CarKind::Awd => self.awd = clamped,
+            CarKind::FormulaDrift => self.fd = clamped,
+            CarKind::Unknown => {}
+        }
+    }
+
+    /// Returns the allowed shown range `(min, max)` for `kind`.
+    pub fn range_for(kind: CarKind) -> (f32, f32) {
+        let base = Self::base_for(kind);
+        (base - AUTO_CAR_ROOM, base + AUTO_CAR_ROOM)
     }
 }
 
@@ -272,14 +286,14 @@ pub const fn snap_control_hz(hz: u16) -> u16 {
 ///
 /// The minimalist UI exposes only:
 /// - `enabled` (master assist switch)
-/// - `tuning` (`self_align`, `yaw_damping`, `steer_expo`, `driver_grip`, `min_speed`)
-/// - `auto_car_adjust` (drivetrain-adaptive assist strength)
+/// - `tuning` (`counter_gain`, `gyro`, `steer_curve`, `reaction`, `min_speed`)
+/// - `auto_car_adjust` (per-car-kind adaptive assist strength)
 /// - `carx_override` (countersteer takes over in a slide)
 /// - `udp_port` (Settings → Telemetry)
 /// - `rumble` / `rumble_strength` (Settings → Vibration)
 ///
-/// Older `settings.json` files remain compatible: unknown keys are ignored and only the
-/// recognized fields are migrated.
+/// Older `settings.json` files remain compatible: unknown/removed keys are ignored and
+/// tuning fields that changed name fall back to the FH5-assist defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -290,6 +304,8 @@ pub struct AppConfig {
     pub auto_car_adjust: bool,
     pub carx_override: bool,
     pub tuning: FfbTuning,
+    pub car_strength: CarStrength,
+    pub car_last_kind: CarKind,
     pub odometer_m: f64,
     pub window: WindowGeometry,
 }
@@ -304,6 +320,8 @@ impl Default for AppConfig {
             auto_car_adjust: true,
             carx_override: false,
             tuning: FfbTuning::default(),
+            car_strength: CarStrength::default(),
+            car_last_kind: CarKind::Rwd,
             odometer_m: 0.0,
             window: WindowGeometry::default(),
         }
@@ -321,7 +339,10 @@ impl AppConfig {
             RUMBLE_STRENGTH_DEFAULT,
         );
         self.tuning.sanitize();
-        self.tuning.lock_hidden_defaults();
+        self.car_strength.sanitize();
+        if !self.car_last_kind.is_known() {
+            self.car_last_kind = CarKind::Rwd;
+        }
         if !self.odometer_m.is_finite() || self.odometer_m < 0.0 {
             self.odometer_m = 0.0;
         }
@@ -343,6 +364,8 @@ impl AppConfig {
             physical_pad_cloaked,
         )
         .with_assist_modes(self.auto_car_adjust, self.carx_override)
+        .with_car_strengths(self.car_strength)
+        .with_car_last_kind(self.car_last_kind)
         .with_trigger_haptics(false, 0.0)
     }
 }
@@ -352,34 +375,30 @@ impl AppConfig {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[repr(C, align(64))]
 pub struct ActiveConfig {
-    /// Drift-regime EPS steering column inertia `J_drift` (`0.0020..=0.0120`).
-    pub inertia: f32,
-    /// Precomputed reciprocal `1.0 / J_drift`.
-    pub inv_inertia: f32,
-    /// Firm biomechanical hand impedance `K_firm` (`16.0..=48.0`).
-    pub k_hand: f32,
-    /// Hydraulic rack orifice viscosity `c_hyd` (`0.015..=0.165`) for passive unwind damping.
-    pub c_damp: f32,
-    /// Road velocity-alignment caster gain (`0.0..=1.30`).
-    pub k_caster: f32,
-    /// Yaw-rate stabilization gain (`0.0..=0.55`).
-    pub k_yaw: f32,
-    /// UDP latency lead time in seconds (`0.0..=0.12`).
-    pub lead_time_s: f32,
-    /// Caster release factor under heavy braking (`0.0..=1.0`).
-    pub brake_release: f32,
-    /// Drift-gated stick expo exponent (`1.0..=2.5`).
-    pub steer_expo: f32,
-    /// Straight-line speed sensitivity fraction (`0.0..=1.0`).
-    pub speed_sens_k: f32,
-    /// Minimum speed gate threshold in km/h (`0.0..=120.0`).
+    /// Assist strength raw gain (`0.0..=120.0`).
+    pub counter_gain: f32,
+    /// Alignment / yaw gyro damping (`0.0..=1.5`).
+    pub gyro: f32,
+    /// Steering curve (`0.2..=4.0`).
+    pub steer_curve: f32,
+    /// Steering response (`0.0..=1.0`).
+    pub reaction: f32,
+    /// Minimum speed gate threshold in km/h (`0.0..=100.0`).
     pub min_speed_kmh: f32,
-    /// Forza inner steering deadzone fraction (`0.0..=0.25`).
-    pub game_dz_frac: f32,
+    /// Per-kind shown strength: RWD (`base ± 5`).
+    pub car_rwd: f32,
+    /// Per-kind shown strength: FWD (`base ± 5`).
+    pub car_fwd: f32,
+    /// Per-kind shown strength: AWD (`base ± 5`).
+    pub car_awd: f32,
+    /// Per-kind shown strength: Formula Drift (`base ± 5`).
+    pub car_fd: f32,
     /// Scaled rumble multiplier (`0.0..=1.0`; `0.0` when `rumble_enabled == false`).
     pub rumble_scale: f32,
-    /// Scaled trigger haptics multiplier (`0.0..=1.0`; `0.0` when `trigger_haptics_enabled == false`).
+    /// Scaled trigger haptics multiplier (fixed `0.0` in normal operation).
     pub trigger_haptics_scale: f32,
+    /// Fixed Forza inner steering deadzone fraction (`0.25`).
+    pub game_dz_frac: f32,
     /// Button mask eligible for forwarding when uncloaked (`SharedPadPolicy`).
     pub passthrough_mask: u16,
     /// Button policy when both physical and virtual pads are visible to the game.
@@ -388,12 +407,14 @@ pub struct ActiveConfig {
     pub enabled: bool,
     /// Whether rumble passthrough is enabled.
     pub rumble_enabled: bool,
-    /// Whether telemetry-driven trigger haptics (Impulse / Adaptive Triggers) are enabled.
+    /// Whether telemetry-driven trigger haptics are enabled (fixed off in normal operation).
     pub trigger_haptics_enabled: bool,
     /// Whether `HidHide` is actively cloaking the physical pad (full controller passthrough).
     pub physical_pad_cloaked: bool,
     /// Bit flags (`ASSIST_FLAG_AUTO_CAR_ADJUST`, `ASSIST_FLAG_CARX_OVERRIDE`).
     pub assist_flags: u8,
+    /// Last known car kind used as fallback while telemetry does not report a car kind.
+    pub car_last_kind: CarKind,
 }
 
 const _: () = {
@@ -416,7 +437,7 @@ impl Default for ActiveConfig {
 }
 
 impl ActiveConfig {
-    /// Precomputes all physical coefficients from user-facing tuning parameters.
+    /// Precomputes the hot configuration from user-facing tuning parameters.
     pub fn from_tuning(
         mut tuning: FfbTuning,
         enabled: bool,
@@ -427,18 +448,7 @@ impl ActiveConfig {
         physical_pad_cloaked: bool,
     ) -> Self {
         tuning.sanitize();
-
-        let weight_t = tuning.wheel_weight * 0.01;
-        let grip_t = tuning.driver_grip * 0.01;
-        let align_t = tuning.self_align * 0.01;
-        let yaw_t = tuning.yaw_damping * 0.01;
-
-        let inertia = INERTIA_MIN + weight_t * (INERTIA_MAX - INERTIA_MIN);
-        let inv_inertia = 1.0 / inertia;
-        let k_hand = K_HAND_MIN + grip_t * (K_HAND_MAX - K_HAND_MIN);
-        let c_damp = C_HYD_MIN + weight_t * (C_HYD_MAX - C_HYD_MIN);
-        let k_caster = K_CASTER_MIN + align_t * (K_CASTER_MAX - K_CASTER_MIN);
-        let k_yaw = K_YAW_MIN + yaw_t * (K_YAW_MAX - K_YAW_MIN);
+        let strengths = CarStrength::default();
 
         let rumble_clamped = clamp_or_default(
             rumble_strength_pct,
@@ -453,20 +463,18 @@ impl ActiveConfig {
         };
 
         Self {
-            inertia,
-            inv_inertia,
-            k_hand,
-            c_damp,
-            k_caster,
-            k_yaw,
-            lead_time_s: tuning.lead_time_ms * 0.001,
-            brake_release: tuning.brake_release * 0.01,
-            steer_expo: tuning.steer_expo,
-            speed_sens_k: tuning.speed_sens * 0.01,
+            counter_gain: tuning.counter_gain,
+            gyro: tuning.gyro,
+            steer_curve: tuning.steer_curve,
+            reaction: tuning.reaction,
             min_speed_kmh: tuning.min_speed,
-            game_dz_frac: tuning.game_dz * 0.01,
+            car_rwd: strengths.rwd,
+            car_fwd: strengths.fwd,
+            car_awd: strengths.awd,
+            car_fd: strengths.fd,
             rumble_scale,
             trigger_haptics_scale: 0.0,
+            game_dz_frac: GAME_DZ_FIXED_FRAC,
             passthrough_mask,
             shared_pad_policy,
             enabled,
@@ -474,6 +482,7 @@ impl ActiveConfig {
             trigger_haptics_enabled: false,
             physical_pad_cloaked,
             assist_flags: 0,
+            car_last_kind: CarKind::Rwd,
         }
     }
 
@@ -482,9 +491,9 @@ impl ActiveConfig {
     pub fn with_trigger_haptics(mut self, enabled: bool, strength_pct: f32) -> Self {
         let clamped = clamp_or_default(
             strength_pct,
-            crate::constants::TRIGGER_HAPTICS_STRENGTH_MIN,
-            crate::constants::TRIGGER_HAPTICS_STRENGTH_MAX,
-            crate::constants::TRIGGER_HAPTICS_STRENGTH_DEFAULT,
+            TRIGGER_HAPTICS_STRENGTH_MIN,
+            TRIGGER_HAPTICS_STRENGTH_MAX,
+            TRIGGER_HAPTICS_STRENGTH_DEFAULT,
         );
         self.trigger_haptics_enabled = enabled;
         self.trigger_haptics_scale = if enabled { clamped * 0.01 } else { 0.0 };
@@ -506,7 +515,25 @@ impl ActiveConfig {
         self
     }
 
-    /// Returns `true` when drivetrain-adaptive assist strength is enabled.
+    /// Copies per-kind shown strengths (already clamped) into this snapshot.
+    #[must_use]
+    pub fn with_car_strengths(mut self, mut strengths: CarStrength) -> Self {
+        strengths.sanitize();
+        self.car_rwd = strengths.rwd;
+        self.car_fwd = strengths.fwd;
+        self.car_awd = strengths.awd;
+        self.car_fd = strengths.fd;
+        self
+    }
+
+    /// Sets the fallback car kind used when telemetry reports `CarKind::Unknown`.
+    #[must_use]
+    pub const fn with_car_last_kind(mut self, kind: CarKind) -> Self {
+        self.car_last_kind = kind;
+        self
+    }
+
+    /// Returns `true` when per-car-kind adaptive assist strength is enabled.
     #[inline]
     pub const fn auto_car_adjust(&self) -> bool {
         (self.assist_flags & ASSIST_FLAG_AUTO_CAR_ADJUST) != 0
@@ -526,7 +553,7 @@ pub const FIXED_CONTROL_HZ: u16 = DEFAULT_CONTROL_HZ;
 /// The fixed UI scale used by the minimalist desktop interface.
 pub const FIXED_UI_SCALE: f32 = UI_SCALE_DEFAULT;
 
-/// Returns the drivetrain label for status displays (kept for compatibility).
+/// Returns the drivetrain label for status displays.
 pub const fn drivetrain_label(drivetrain: Drivetrain) -> &'static str {
     drivetrain.as_str()
 }

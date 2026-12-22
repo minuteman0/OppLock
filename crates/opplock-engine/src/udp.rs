@@ -18,7 +18,10 @@ use opplock_core::constants::{
     OFF_TIRE_SLIP_RATIO_FL, OFF_TIRE_SLIP_RATIO_FR, OFF_TIRE_SLIP_RATIO_RL, OFF_TIRE_SLIP_RATIO_RR,
     OFF_VELOCITY_X, OFF_VELOCITY_Z,
 };
-use opplock_core::{CarCatalog, DriftTracker, GameTelemetryState, parse_forza_dash};
+use opplock_core::{
+    CarCatalog, CarKind, DriftTracker, GameTelemetryState, is_formula_drift_ordinal,
+    name_contains_formula_drift, parse_forza_dash,
+};
 use opplock_win::{QpcClock, ThreadPriority, set_current_thread_priority};
 
 use crate::channels::{
@@ -85,6 +88,8 @@ fn run_udp_loop(mut cfg: UdpWorkerConfig) {
     let mut drift = DriftTracker::new(cfg.initial_odometer_m);
     let mut last_car_ordinal: i32 = i32::MIN;
     let mut car_name: FixedStr<64> = FixedStr::new();
+    let mut is_formula_drift = false;
+    let mut current_car_kind = CarKind::Unknown;
     let mut rpm_top: f32 = 0.0;
     let mut last_odo_notified = drift.odometer_m();
     let mut last_odo_notify_ns = cfg.clock.now_ns();
@@ -151,6 +156,7 @@ fn run_udp_loop(mut cfg: UdpWorkerConfig) {
                 drift: drift.snapshot(),
                 rpm_top,
                 car_name,
+                car_kind: current_car_kind,
                 udp_port: current_port,
             };
             cfg.telemetry_tx.write(snap);
@@ -183,9 +189,20 @@ fn run_udp_loop(mut cfg: UdpWorkerConfig) {
                     } else {
                         car_name = FixedStr::new();
                     }
+                    is_formula_drift = ordinal > 0
+                        && (is_formula_drift_ordinal(ordinal)
+                            || name_contains_formula_drift(car_name.as_str()));
                 }
 
                 rpm_top = rpm_top.max(frame.engine.max_rpm).max(frame.engine.rpm);
+
+                current_car_kind = if frame.engine.car_ordinal == 0 {
+                    CarKind::Unknown
+                } else if is_formula_drift {
+                    CarKind::FormulaDrift
+                } else {
+                    CarKind::from_drivetrain(frame.engine.drivetrain)
+                };
 
                 cfg.shared
                     .current_drivetrain
@@ -197,6 +214,7 @@ fn run_udp_loop(mut cfg: UdpWorkerConfig) {
                     drift: drift_snap,
                     rpm_top,
                     car_name,
+                    car_kind: current_car_kind,
                     udp_port: current_port,
                 });
 
@@ -330,7 +348,7 @@ pub fn spawn_synthetic_sender(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opplock_core::{Drivetrain, PacingMode};
+    use opplock_core::{CarKind, Drivetrain, PacingMode};
 
     #[test]
     fn synthetic_packet_parses_cleanly_with_known_car_and_rwd() {
@@ -394,6 +412,7 @@ mod tests {
         let snap = *tm_rx.read();
         assert_eq!(snap.frame.engine.car_ordinal, SYNTHETIC_CAR_ORDINAL);
         assert_eq!(snap.car_name.as_str(), "Synthetic Drift Vehicle");
+        assert_eq!(snap.car_kind, CarKind::Rwd);
         assert!(snap.rpm_top >= 8000.0);
         assert_eq!(snap.udp_port, port1);
 

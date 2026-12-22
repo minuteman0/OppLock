@@ -4,10 +4,11 @@ use std::ops::RangeInclusive;
 
 use eframe::egui::{self, CornerRadius, Frame, Margin, Ui, Vec2};
 use opplock_core::constants::{
-    DRIVER_GRIP_DEFAULT, DRIVER_GRIP_MAX, DRIVER_GRIP_MIN, MIN_SPEED_DEFAULT, MIN_SPEED_MAX,
-    MIN_SPEED_MIN, SELF_ALIGN_DEFAULT, SELF_ALIGN_MAX, SELF_ALIGN_MIN, STEER_EXPO_DEFAULT,
-    STEER_EXPO_MAX, STEER_EXPO_MIN, YAW_DAMPING_DEFAULT, YAW_DAMPING_MAX, YAW_DAMPING_MIN,
+    COUNTER_GAIN_DEFAULT, COUNTER_GAIN_MAX, COUNTER_GAIN_MIN, GYRO_DEFAULT, GYRO_MAX, GYRO_MIN,
+    MIN_SPEED_DEFAULT, MIN_SPEED_MAX, MIN_SPEED_MIN, REACTION_DEFAULT, REACTION_MAX, REACTION_MIN,
+    STEER_CURVE_DEFAULT, STEER_CURVE_MAX, STEER_CURVE_MIN,
 };
+use opplock_core::{CarKind, CarStrength};
 use opplock_engine::UiSnapshot;
 
 use crate::state::{UiActions, UiState};
@@ -27,6 +28,19 @@ pub fn show_main_panel(
     let s = state.strings();
 
     ui.add_space(18.0);
+
+    // Atualiza a memória do último tipo de carro conhecido (usada quando a telemetria não informa).
+    if snap.car_kind.is_known() && state.config.car_last_kind != snap.car_kind {
+        state.config.car_last_kind = snap.car_kind;
+        actions.mark_cold_dirty = true;
+    }
+    let kind = if snap.car_kind.is_known() {
+        snap.car_kind
+    } else if state.config.car_last_kind.is_known() {
+        state.config.car_last_kind
+    } else {
+        CarKind::Rwd
+    };
 
     centered_column(ui, CONTENT_MAX_WIDTH, |ui| {
         // ── Botão principal: Ativar assistência ────────────────────────────────────────
@@ -77,57 +91,80 @@ pub fn show_main_panel(
         card_frame(p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let mut tuning = state.config.tuning;
-            let mut changed = false;
+            let mut tuning_changed = false;
+            let mut car_strength_changed = false;
 
-            changed |= slider_row(
-                ui,
-                p,
-                s.lbl_assist_power,
-                s.tip_assist_power,
-                s.reset_hint,
-                &mut tuning.self_align,
-                SELF_ALIGN_MIN..=SELF_ALIGN_MAX,
-                SELF_ALIGN_DEFAULT,
-                "%",
-                0,
-            );
-            changed |= slider_row(
+            if state.config.auto_car_adjust {
+                // Auto car adjust: slider edits the per-kind strength within base ± 5.
+                let mut shown = state.config.car_strength.get(kind);
+                let (min_shown, max_shown) = CarStrength::range_for(kind);
+                let default_shown = kind.base_shown_strength();
+                if slider_row(
+                    ui,
+                    p,
+                    s.lbl_assist_power,
+                    s.tip_assist_power,
+                    s.reset_hint,
+                    &mut shown,
+                    min_shown..=max_shown,
+                    default_shown,
+                    fmt_percent,
+                ) {
+                    state.config.car_strength.set(kind, shown);
+                    car_strength_changed = true;
+                }
+            } else {
+                let mut gain = tuning.counter_gain;
+                if slider_row(
+                    ui,
+                    p,
+                    s.lbl_assist_power,
+                    s.tip_assist_power,
+                    s.reset_hint,
+                    &mut gain,
+                    COUNTER_GAIN_MIN..=COUNTER_GAIN_MAX,
+                    COUNTER_GAIN_DEFAULT,
+                    fmt_counter_gain,
+                ) {
+                    tuning.counter_gain = gain;
+                    tuning_changed = true;
+                }
+            }
+
+            tuning_changed |= slider_row(
                 ui,
                 p,
                 s.lbl_self_centering,
                 s.tip_self_centering,
                 s.reset_hint,
-                &mut tuning.yaw_damping,
-                YAW_DAMPING_MIN..=YAW_DAMPING_MAX,
-                YAW_DAMPING_DEFAULT,
-                "%",
-                0,
+                &mut tuning.gyro,
+                GYRO_MIN..=GYRO_MAX,
+                GYRO_DEFAULT,
+                fmt_gyro,
             );
-            changed |= slider_row(
+            tuning_changed |= slider_row(
                 ui,
                 p,
                 s.lbl_input_curve,
                 s.tip_input_curve,
                 s.reset_hint,
-                &mut tuning.steer_expo,
-                STEER_EXPO_MIN..=STEER_EXPO_MAX,
-                STEER_EXPO_DEFAULT,
-                "",
-                2,
+                &mut tuning.steer_curve,
+                STEER_CURVE_MIN..=STEER_CURVE_MAX,
+                STEER_CURVE_DEFAULT,
+                fmt_curve,
             );
-            changed |= slider_row(
+            tuning_changed |= slider_row(
                 ui,
                 p,
                 s.lbl_wheel_response,
                 s.tip_wheel_response,
                 s.reset_hint,
-                &mut tuning.driver_grip,
-                DRIVER_GRIP_MIN..=DRIVER_GRIP_MAX,
-                DRIVER_GRIP_DEFAULT,
-                "%",
-                0,
+                &mut tuning.reaction,
+                REACTION_MIN..=REACTION_MAX,
+                REACTION_DEFAULT,
+                fmt_reaction,
             );
-            changed |= slider_row(
+            tuning_changed |= slider_row(
                 ui,
                 p,
                 s.lbl_activation_speed,
@@ -136,13 +173,18 @@ pub fn show_main_panel(
                 &mut tuning.min_speed,
                 MIN_SPEED_MIN..=MIN_SPEED_MAX,
                 MIN_SPEED_DEFAULT,
-                " km/h",
-                0,
+                fmt_kmh,
             );
 
-            if changed {
+            if tuning_changed {
                 tuning.sanitize();
                 state.config.tuning = tuning;
+                actions.publish_hot = true;
+                actions.mark_cold_dirty = true;
+                actions.interacted = true;
+            }
+            if car_strength_changed {
+                state.config.car_strength.sanitize();
                 actions.publish_hot = true;
                 actions.mark_cold_dirty = true;
                 actions.interacted = true;
@@ -180,9 +222,6 @@ pub fn show_main_panel(
                 actions.interacted = true;
             }
         });
-
-        // Mantém o snapshot vivo para futuras indicações sem poluir a tela minimalista.
-        let _ = snap;
     });
 }
 
@@ -199,7 +238,32 @@ fn centered_column(ui: &mut Ui, max_width: f32, add_contents: impl FnOnce(&mut U
     });
 }
 
-/// Linha de slider com rótulo, tooltip, valor tabular e reset por duplo clique.
+fn fmt_counter_gain(v: f32) -> String {
+    format!("{:.0}%", opplock_core::shown_from_gain(v))
+}
+
+fn fmt_gyro(v: f32) -> String {
+    format!("{:.0}%", (v / GYRO_MAX * 100.0).clamp(0.0, 100.0))
+}
+
+fn fmt_reaction(v: f32) -> String {
+    format!("{:.0}%", (v * 100.0).clamp(0.0, 100.0))
+}
+
+fn fmt_curve(v: f32) -> String {
+    format!("{v:.1}").replace('.', ",")
+}
+
+fn fmt_kmh(v: f32) -> String {
+    format!("{v:.0} km/h")
+}
+
+/// Formata um valor percentual direto (0-100 -> `NN%`).
+pub fn fmt_percent(v: f32) -> String {
+    format!("{v:.0}%")
+}
+
+/// Linha de slider com rótulo, tooltip, valor tabular formatado e reset por duplo clique.
 #[allow(clippy::too_many_arguments)]
 pub fn slider_row(
     ui: &mut Ui,
@@ -210,8 +274,7 @@ pub fn slider_row(
     value: &mut f32,
     range: RangeInclusive<f32>,
     default_val: f32,
-    suffix: &str,
-    decimals: usize,
+    format: fn(f32) -> String,
 ) -> bool {
     slider_row_sized(
         ui,
@@ -222,8 +285,7 @@ pub fn slider_row(
         value,
         range,
         default_val,
-        suffix,
-        decimals,
+        format,
         166.0,
         62.0,
     )
@@ -240,8 +302,7 @@ pub fn compact_slider_row(
     value: &mut f32,
     range: RangeInclusive<f32>,
     default_val: f32,
-    suffix: &str,
-    decimals: usize,
+    format: fn(f32) -> String,
 ) -> bool {
     slider_row_sized(
         ui,
@@ -252,8 +313,7 @@ pub fn compact_slider_row(
         value,
         range,
         default_val,
-        suffix,
-        decimals,
+        format,
         96.0,
         48.0,
     )
@@ -269,8 +329,7 @@ fn slider_row_sized(
     value: &mut f32,
     range: RangeInclusive<f32>,
     default_val: f32,
-    suffix: &str,
-    decimals: usize,
+    format: fn(f32) -> String,
     label_w: f32,
     val_w: f32,
 ) -> bool {
@@ -313,11 +372,7 @@ fn slider_row_sized(
             changed = true;
         }
 
-        let formatted = if decimals == 0 {
-            format!("{:.0}{suffix}", *value)
-        } else {
-            format!("{:.decimals$}{suffix}", *value).replace('.', ",")
-        };
+        let formatted = format(*value);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(mono_text(formatted, 11.5, p.accent).strong());
         });

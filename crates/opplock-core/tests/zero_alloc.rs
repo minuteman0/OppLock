@@ -8,9 +8,9 @@ use opplock_core::constants::{
     OFF_TIRE_SLIP_RATIO_FL, OFF_TIRE_SLIP_RATIO_RL, OFF_VELOCITY_X, OFF_VELOCITY_Z, XINPUT_A,
 };
 use opplock_core::{
-    ActiveConfig, ButtonRouter, DriftTracker, GameTelemetryState, HapticsCommand, HapticsShaper,
-    RawGamepadInput, TriggerHaptics, VirtualFfbWheel, normalize_stick_i16, pack_haptics,
-    parse_forza_dash, unpack_haptics,
+    ActiveConfig, ButtonRouter, CarKind, DriftTracker, GameTelemetryState, HapticsCommand,
+    HapticsShaper, RawGamepadInput, TriggerHaptics, VirtualFfbWheel, normalize_stick_i16,
+    pack_haptics, parse_forza_dash, unpack_haptics,
 };
 
 struct CountingAlloc;
@@ -77,7 +77,8 @@ fn ten_thousand_core_ticks_perform_zero_heap_allocations() {
         let (steer_x, _diag) = wheel.update(
             stick_x,
             &frame.telemetry,
-            frame.engine.drivetrain,
+            CarKind::from_drivetrain(frame.engine.drivetrain),
+            f32::from(raw.left_trigger) / 255.0,
             frame.is_alive(now_ns),
             &cfg,
             0.004,

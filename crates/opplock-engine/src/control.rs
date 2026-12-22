@@ -216,8 +216,9 @@ impl ControlRuntime {
             (RawGamepadInput::default(), false)
         };
 
-        // 5. Telemetry liveness & Virtual FFB Wheel physics step.
+        // 5. Telemetry liveness & drift assist step.
         let raw_stick_x = normalize_stick_i16(raw_input.thumb_lx);
+        let physical_brake = f32::from(raw_input.left_trigger) / 255.0;
         let telemetry_receiving = tm_snap.frame.is_receiving(timing.now_ns);
         let telemetry_alive = tm_snap.frame.is_alive(timing.now_ns);
         let in_menu = tm_snap.frame.is_in_menu(timing.now_ns);
@@ -225,7 +226,8 @@ impl ControlRuntime {
         let (steer_x, ffb_diag) = self.wheel.update(
             raw_stick_x,
             &tm_snap.frame.telemetry,
-            tm_snap.frame.engine.drivetrain,
+            tm_snap.car_kind,
+            physical_brake,
             telemetry_alive,
             &cfg,
             dt_s,
@@ -384,6 +386,7 @@ impl ControlRuntime {
                 car_name: tm_snap.car_name,
                 pacing_mode: self.pacing_mode,
                 drivetrain: tm_snap.frame.engine.drivetrain,
+                car_kind: tm_snap.car_kind,
                 pad_backend: self.pad_source.backend(),
                 game_title: self.supervisor_status.game_title,
                 gear: tm_snap.frame.engine.gear,

@@ -7,7 +7,7 @@ use opplock_engine::UiSnapshot;
 
 use crate::state::{SettingsSection, UiActions, UiState};
 use crate::theme::{Palette, nav_item, status_dot, stroke, toggle_switch, well_frame};
-use crate::widgets::controls::compact_slider_row;
+use crate::widgets::controls::{compact_slider_row, fmt_percent};
 
 /// Renderiza a janela modal de Configurações sobre o programa.
 pub fn show_settings_window(
@@ -261,8 +261,7 @@ fn show_vibration_section(ui: &mut Ui, p: &Palette, state: &mut UiState, actions
                 &mut strength,
                 RUMBLE_STRENGTH_MIN..=RUMBLE_STRENGTH_MAX,
                 RUMBLE_STRENGTH_DEFAULT,
-                "%",
-                0,
+                fmt_percent,
             )
         })
         .inner;

@@ -5,7 +5,7 @@ use opplock_core::constants::{
     OFF_VELOCITY_X, OFF_VELOCITY_Z, XINPUT_A,
 };
 use opplock_core::{
-    ActiveConfig, ButtonRouter, DriftTracker, Drivetrain, GameTelemetryState, RawGamepadInput,
+    ActiveConfig, ButtonRouter, CarKind, DriftTracker, GameTelemetryState, RawGamepadInput,
     Telemetry, TriggerHaptics, VirtualFfbWheel, normalize_stick_i16, parse_forza_dash,
 };
 
@@ -42,7 +42,8 @@ fn bench_core_tick(c: &mut Criterion) {
             black_box(wheel.update(
                 black_box(0.25),
                 black_box(&tm),
-                Drivetrain::Unknown,
+                CarKind::Rwd,
+                0.15,
                 true,
                 black_box(&cfg),
                 0.004,
@@ -71,7 +72,8 @@ fn bench_core_tick(c: &mut Criterion) {
             let (steer_x, _diag) = wheel.update(
                 stick_x,
                 &frame.telemetry,
-                frame.engine.drivetrain,
+                CarKind::from_drivetrain(frame.engine.drivetrain),
+                f32::from(raw.left_trigger) / 255.0,
                 frame.is_alive(now_ns),
                 black_box(&cfg),
                 0.004,

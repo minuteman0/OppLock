@@ -49,7 +49,8 @@ impl GamepadReport {
 /// Normalizes a raw `i16` stick axis into `[-1.0, 1.0]` with a rescaled inner deadzone (`STICK_DZ`).
 #[inline]
 pub fn normalize_stick_i16(raw: i16) -> f32 {
-    let x = (f32::from(raw) / 32767.0).clamp(-1.0, 1.0);
+    let denom = if raw < 0 { 32768.0 } else { 32767.0 };
+    let x = (f32::from(raw) / denom).clamp(-1.0, 1.0);
     let ax = x.abs();
     if ax <= STICK_DZ {
         0.0
@@ -58,35 +59,24 @@ pub fn normalize_stick_i16(raw: i16) -> f32 {
     }
 }
 
-/// Applies Forza inner steering deadzone compensation (`game_dz_frac in 0.0..=0.25`) using a
-/// C1-continuous Hermite smoothstep ramp across `|out_x| in [0.0, 0.03]`.
-///
-/// This guarantees zero discontinuous jumps around center while mapping active steering inputs
-/// (`|out_x| >= 0.03`) cleanly into `[dz, 1.0]`.
+/// Applies Forza inner steering deadzone compensation (`game_dz_frac in 0.0..=0.25`) with the
+/// same formula as the FH5 assist: active inputs (`|out_x| > 1e-4`) map into `[dz, 1.0]`.
 #[inline]
 pub fn apply_game_deadzone(out_x: f32, game_dz_frac: f32) -> f32 {
     if !out_x.is_finite() {
         return 0.0;
     }
     let clamped = out_x.clamp(-1.0, 1.0);
-    let ax = clamped.abs();
-    if ax <= 1e-4 {
-        return 0.0;
-    }
     let dz = if game_dz_frac.is_finite() {
         game_dz_frac.clamp(0.0, 0.25)
     } else {
         0.0
     };
-    if dz <= 0.0 {
-        return clamped;
+    if dz > 0.001 && clamped.abs() > 1e-4 {
+        (dz + (1.0 - dz) * clamped.abs()).copysign(clamped)
+    } else {
+        clamped
     }
-    let t = (ax / 0.03).min(1.0);
-    let smooth = t * t * (3.0 - 2.0 * t);
-    let dz_eff = dz * smooth;
-    (dz_eff + (1.0 - dz_eff) * ax)
-        .copysign(clamped)
-        .clamp(-1.0, 1.0)
 }
 
 /// Converts a normalized steering output in `[-1.0, 1.0]` with `game_dz` compensation into `i16`.
