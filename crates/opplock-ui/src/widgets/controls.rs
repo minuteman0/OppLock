@@ -10,9 +10,13 @@ use opplock_core::constants::{
 };
 use opplock_core::{CarKind, CarStrength};
 use opplock_engine::UiSnapshot;
+use rfd::FileDialog;
 
 use crate::state::{UiActions, UiState};
-use crate::theme::{Palette, card_frame, lerp_color, mono_text, stroke, toggle_switch_sized};
+use crate::theme::{
+    Palette, card_frame, lerp_color, mono_text, paint_floppy_icon, paint_folder_icon, stroke,
+    toggle_switch_sized,
+};
 
 /// Largura máxima da coluna central minimalista.
 const CONTENT_MAX_WIDTH: f32 = 424.0;
@@ -27,7 +31,7 @@ pub fn show_main_panel(
 ) {
     let s = state.strings();
 
-    ui.add_space(18.0);
+    ui.add_space(12.0);
 
     // Atualiza a memória do último tipo de carro conhecido (usada quando a telemetria não informa).
     if snap.car_kind.is_known() && state.config.car_last_kind != snap.car_kind {
@@ -85,7 +89,7 @@ pub fn show_main_panel(
                 });
             });
 
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
         // ── 5 sliders: Potência, Centralização, Curva, Resposta, Velocidade ────────────
         card_frame(p).show(ui, |ui| {
@@ -191,7 +195,7 @@ pub fn show_main_panel(
             }
         });
 
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
         // ── 2 toggles: Ajuste automático por carro + Contra-esterço soberano ──────────
         card_frame(p).show(ui, |ui| {
@@ -222,7 +226,108 @@ pub fn show_main_panel(
                 actions.interacted = true;
             }
         });
+
+        ui.add_space(10.0);
+
+        // ── Preset: carregar (pasta) / salvar (disquete) ───────────────────────────────
+        show_preset_card(ui, p, state, actions);
     });
+}
+
+fn show_preset_card(ui: &mut Ui, p: &Palette, state: &mut UiState, actions: &mut UiActions) {
+    let s = state.strings();
+    card_frame(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(s.preset_title)
+                    .size(12.0)
+                    .strong()
+                    .color(p.text_primary),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if preset_icon_button(ui, p, s.preset_save_tip, paint_floppy_icon) {
+                    save_preset_dialog(state, actions);
+                }
+                if preset_icon_button(ui, p, s.preset_load_tip, paint_folder_icon) {
+                    load_preset_dialog(state, actions);
+                }
+            });
+        });
+    });
+}
+
+fn preset_icon_button(
+    ui: &mut Ui,
+    p: &Palette,
+    tooltip: &str,
+    paint: fn(&egui::Painter, egui::Rect, egui::Color32),
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), egui::Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if ui.is_rect_visible(rect) {
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(8), p.bg_card_alt);
+        }
+        let color = if response.hovered() {
+            p.text_primary
+        } else {
+            p.text_secondary
+        };
+        paint(ui.painter(), rect, color);
+    }
+    response.on_hover_text(tooltip).clicked()
+}
+
+fn load_preset_dialog(state: &mut UiState, actions: &mut UiActions) {
+    let Some(path) = FileDialog::new()
+        .add_filter("Preset OppLock", &["json"])
+        .set_title("Carregar preset")
+        .pick_file()
+    else {
+        return;
+    };
+    actions.interacted = true;
+    match state.load_preset_from_path(&path) {
+        Ok(()) => {
+            actions.publish_hot = true;
+            actions.apply_cold_now = true;
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("preset");
+            state.set_toast(format!("Preset carregado: {name}"), false);
+        }
+        Err(err) => state.set_toast(err, true),
+    }
+}
+
+fn save_preset_dialog(state: &mut UiState, actions: &mut UiActions) {
+    let Some(mut path) = FileDialog::new()
+        .add_filter("Preset OppLock", &["json"])
+        .set_title("Salvar preset")
+        .set_file_name("opplock-preset.json")
+        .save_file()
+    else {
+        return;
+    };
+    if path.extension().is_none() {
+        path.set_extension("json");
+    }
+    actions.interacted = true;
+    match state.save_preset_to_path(&path) {
+        Ok(()) => {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("preset");
+            state.set_toast(format!("Preset salvo: {name}"), false);
+        }
+        Err(err) => state.set_toast(err, true),
+    }
 }
 
 fn centered_column(ui: &mut Ui, max_width: f32, add_contents: impl FnOnce(&mut Ui)) {

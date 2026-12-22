@@ -11,7 +11,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use opplock_core::{AppConfig, CarKind, ThemeMode};
+use opplock_core::{AppConfig, CarKind, CarStrength, FfbTuning, ThemeMode};
 use opplock_engine::{EngineHandle, EngineOptions, FixedStr, ForzaTitle, UiSnapshot};
 use opplock_ui::theme::apply_theme;
 use opplock_ui::widgets::{about, controls, header, settings};
@@ -24,13 +24,13 @@ use opplock_ui::{
 fn config_modes_compile_into_active_config() {
     let mut state = UiState::new(AppConfig::default(), true, false);
     assert_eq!(state.config.udp_port, 20777);
-    assert!(state.config.auto_car_adjust);
-    assert!(!state.config.carx_override);
-    assert_eq!(state.config.tuning.counter_gain, 54.0);
-    assert_eq!(state.config.tuning.gyro, 0.375);
+    assert!(!state.config.auto_car_adjust);
+    assert!(state.config.carx_override);
+    assert_eq!(state.config.tuning.counter_gain, 0.0);
+    assert_eq!(state.config.tuning.gyro, 0.75);
     assert_eq!(state.config.tuning.steer_curve, 2.0);
-    assert_eq!(state.config.tuning.reaction, 0.5);
-    assert_eq!(state.config.tuning.min_speed, 10.0);
+    assert_eq!(state.config.tuning.reaction, 1.0);
+    assert_eq!(state.config.tuning.min_speed, 0.0);
 
     let snap = UiSnapshot {
         physical_pad_cloaked: true,
@@ -38,8 +38,8 @@ fn config_modes_compile_into_active_config() {
     };
     let active = state.compile_active_config(&snap);
     assert!(active.physical_pad_cloaked);
-    assert!(active.auto_car_adjust());
-    assert!(!active.carx_override());
+    assert!(!active.auto_car_adjust());
+    assert!(active.carx_override());
     assert!(!active.trigger_haptics_enabled);
     assert_eq!(active.trigger_haptics_scale, 0.0);
     assert_eq!(active.game_dz_frac, 0.25);
@@ -58,14 +58,14 @@ fn config_modes_compile_into_active_config() {
     assert_eq!(state.status(&status_snap), AssistStatus::Connected);
 
     // Toggle modes and verify they reach the hot config.
-    state.config.auto_car_adjust = false;
-    state.config.carx_override = true;
+    state.config.auto_car_adjust = true;
+    state.config.carx_override = false;
     state.config.rumble = false;
     state.config.rumble_strength = 35.0;
     state.config.sanitize();
     let active = state.compile_active_config(&snap);
-    assert!(!active.auto_car_adjust());
-    assert!(active.carx_override());
+    assert!(active.auto_car_adjust());
+    assert!(!active.carx_override());
     assert!(!active.rumble_enabled);
     assert_eq!(active.rumble_scale, 0.0);
 
@@ -90,6 +90,74 @@ fn config_modes_compile_into_active_config() {
     assert_eq!(cfg.car_strength.fwd, 45.0);
     assert_eq!(cfg.car_strength.fd, 25.0);
     assert_eq!(cfg.car_last_kind, CarKind::Rwd);
+}
+
+#[test]
+fn preset_save_and_load_roundtrip_preserves_infrastructure() {
+    let dir = std::env::temp_dir().join(format!("opplock_ui_preset_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("meu-preset.json");
+
+    let mut state = UiState::new(
+        AppConfig {
+            udp_port: 20778,
+            rumble: false,
+            rumble_strength: 35.0,
+            odometer_m: 999.0,
+            ..AppConfig::default()
+        },
+        true,
+        false,
+    );
+    state.config.enabled = false;
+    state.config.auto_car_adjust = true;
+    state.config.carx_override = false;
+    state.config.tuning.counter_gain = 90.0;
+    state.config.tuning.gyro = 0.8;
+    state.config.tuning.steer_curve = 3.0;
+    state.config.tuning.reaction = 0.2;
+    state.config.tuning.min_speed = 25.0;
+    state.config.car_strength.rwd = 48.0;
+    state.config.car_last_kind = CarKind::Awd;
+    state.config.sanitize();
+
+    state.save_preset_to_path(&path).expect("save preset");
+    assert!(path.is_file());
+
+    // Change every visible setting, then load the preset back.
+    state.config.enabled = true;
+    state.config.auto_car_adjust = false;
+    state.config.carx_override = true;
+    state.config.tuning = FfbTuning::default();
+    state.config.car_strength = CarStrength::default();
+    state.config.car_last_kind = CarKind::Rwd;
+    state.load_preset_from_path(&path).expect("load preset");
+
+    assert!(!state.config.enabled);
+    assert!(state.config.auto_car_adjust);
+    assert!(!state.config.carx_override);
+    assert_eq!(state.config.tuning.counter_gain, 90.0);
+    assert_eq!(state.config.tuning.gyro, 0.8);
+    assert_eq!(state.config.tuning.steer_curve, 3.0);
+    assert_eq!(state.config.tuning.reaction, 0.2);
+    assert_eq!(state.config.tuning.min_speed, 25.0);
+    assert_eq!(state.config.car_strength.rwd, 48.0);
+    assert_eq!(state.config.car_last_kind, CarKind::Awd);
+    // Infrastructure settings are preserved.
+    assert_eq!(state.config.udp_port, 20778);
+    assert!(!state.config.rumble);
+    assert_eq!(state.config.rumble_strength, 35.0);
+    assert_eq!(state.config.odometer_m, 999.0);
+
+    // Invalid preset leaves the config untouched and returns an error.
+    let bad_path = dir.join("invalido.json");
+    std::fs::write(&bad_path, "{isso não é json").unwrap();
+    let before = state.config.clone();
+    assert!(state.load_preset_from_path(&bad_path).is_err());
+    assert_eq!(state.config, before);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -274,7 +342,9 @@ fn headless_egui_renders_minimal_ui_settings_about_and_menu() {
     }
 
     // Auto car adjust slider branch for other kinds and global-gain branch when off.
+    state.config.auto_car_adjust = true;
     for kind in [
+        CarKind::Rwd,
         CarKind::Fwd,
         CarKind::Awd,
         CarKind::FormulaDrift,

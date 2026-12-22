@@ -1,10 +1,11 @@
 //! Estado frio da interface minimalista, validação da porta UDP, parser de CLI
 //! e agendamento adaptativo de repaint para `opplock-ui`.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use opplock_core::constants::{MAX_UDP_PORT, MIN_UDP_PORT};
-use opplock_core::{ActiveConfig, AppConfig, PacingMode, snap_control_hz};
+use opplock_core::{ActiveConfig, AppConfig, PacingMode, PresetConfig, snap_control_hz};
 use opplock_engine::UiSnapshot;
 
 use crate::i18n::{Strings, strings};
@@ -231,6 +232,26 @@ impl UiState {
         self.config.udp_port = port;
         self.udp_port_draft = port.to_string();
         Ok(port)
+    }
+
+    /// Saves all main-screen settings to a preset JSON file.
+    pub fn save_preset_to_path(&self, path: &Path) -> Result<(), String> {
+        let payload = PresetConfig::from_config(&self.config);
+        let json = payload
+            .to_json_pretty()
+            .map_err(|err| format!("Erro ao gerar preset: {err}"))?;
+        std::fs::write(path, json).map_err(|err| format!("Erro ao salvar preset: {err}"))
+    }
+
+    /// Loads a preset JSON file and applies its main-screen settings to the current config.
+    pub fn load_preset_from_path(&mut self, path: &Path) -> Result<(), String> {
+        let raw =
+            std::fs::read_to_string(path).map_err(|err| format!("Erro ao ler preset: {err}"))?;
+        let preset = PresetConfig::from_json(&raw)
+            .map_err(|err| format!("Arquivo de preset inválido: {err}"))?;
+        preset.apply_to(&mut self.config);
+        self.udp_port_draft = self.config.udp_port.to_string();
+        Ok(())
     }
 
     /// Atualiza a geometria lembrada da janela. Retorna `true` quando mudou de forma relevante.

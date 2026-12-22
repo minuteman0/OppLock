@@ -25,6 +25,9 @@ pub struct Strings {
     pub tip_auto_car_adjust: &'static str,
     pub lbl_carx_override: &'static str,
     pub tip_carx_override: &'static str,
+    pub preset_title: &'static str,
+    pub preset_load_tip: &'static str,
+    pub preset_save_tip: &'static str,
     pub reset_hint: &'static str,
 
     pub settings_title: &'static str,
@@ -81,6 +84,9 @@ const PT_BR: Strings = Strings {
     tip_auto_car_adjust: "Ajusta a potência pelo tipo de carro: RWD 45%, FWD 40%, AWD 40% e Formula Drift 30%, com margem de ±5% para você ajustar. No AWD a força varia suavemente de 75% a 100% conforme o ângulo da derrapagem.",
     lbl_carx_override: "Contra-esterço soberano",
     tip_carx_override: "Durante a derrapagem, o contra-esterço automático assume o volante: o analógico apontado para dentro da curva é ignorado e o assistente não cede. Fora da derrapagem nada muda.",
+    preset_title: "Preset",
+    preset_load_tip: "Carregar preset",
+    preset_save_tip: "Salvar configuração atual",
     reset_hint: "Duplo clique para restaurar o padrão",
 
     settings_title: "Configurações",

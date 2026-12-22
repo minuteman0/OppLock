@@ -19,8 +19,9 @@ pub use cars::{
     name_contains_formula_drift,
 };
 pub use config::{
-    ActiveConfig, AppConfig, CarStrength, FfbTuning, InputBackend, PacingMode, SharedPadPolicy,
-    ThemeMode, WindowGeometry, gain_from_shown, shown_from_gain, snap_control_hz,
+    ActiveConfig, AppConfig, CarStrength, FfbTuning, InputBackend, PRESET_VERSION, PacingMode,
+    PresetConfig, SharedPadPolicy, ThemeMode, WindowGeometry, gain_from_shown, shown_from_gain,
+    snap_control_hz,
 };
 pub use drift::{DriftSnapshot, DriftTracker};
 pub use ffb::{FfbTelemetry, VirtualFfbWheel};

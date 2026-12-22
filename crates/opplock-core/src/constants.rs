@@ -122,30 +122,30 @@ pub const DEFAULT_CONTROL_HZ: u16 = 250;
 /// Inner deadzone on physical left stick before normalization.
 pub const STICK_DZ: f32 = 0.03;
 
-/// Assist strength raw gain (`counter_gain`) range and default.
+/// Assist strength raw gain (`counter_gain`) range and default (0% shown = 0 raw).
 pub const COUNTER_GAIN_MIN: f32 = 0.0;
 pub const COUNTER_GAIN_MAX: f32 = 120.0;
-pub const COUNTER_GAIN_DEFAULT: f32 = 54.0;
+pub const COUNTER_GAIN_DEFAULT: f32 = 0.0;
 
-/// Alignment / yaw gyro damping (`gyro`) range and default.
+/// Alignment / yaw gyro damping (`gyro`) range and default (50% shown = 0.75 raw).
 pub const GYRO_MIN: f32 = 0.0;
 pub const GYRO_MAX: f32 = 1.5;
-pub const GYRO_DEFAULT: f32 = 0.375;
+pub const GYRO_DEFAULT: f32 = 0.75;
 
 /// Steering curve range and default (applied only while sliding).
 pub const STEER_CURVE_MIN: f32 = 0.2;
 pub const STEER_CURVE_MAX: f32 = 4.0;
 pub const STEER_CURVE_DEFAULT: f32 = 2.0;
 
-/// Steering response / input smoothing (`reaction`) range and default.
+/// Steering response / input smoothing (`reaction`) range and default (100% shown = 1.0 raw).
 pub const REACTION_MIN: f32 = 0.0;
 pub const REACTION_MAX: f32 = 1.0;
-pub const REACTION_DEFAULT: f32 = 0.5;
+pub const REACTION_DEFAULT: f32 = 1.0;
 
 /// Minimum activation speed range and default (km/h).
 pub const MIN_SPEED_MIN: f32 = 0.0;
 pub const MIN_SPEED_MAX: f32 = 100.0;
-pub const MIN_SPEED_DEFAULT: f32 = 10.0;
+pub const MIN_SPEED_DEFAULT: f32 = 0.0;
 
 /// Fixed hidden output deadzone matching Forza's default inner steering deadzone.
 pub const GAME_DZ_FIXED_PCT: f32 = 25.0;
