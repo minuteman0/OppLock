@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use opplock_core::{ActiveConfig, AppConfig, Drivetrain, InputBackend, snap_control_hz};
+use opplock_core::{AppConfig, InputBackend, snap_control_hz};
 use opplock_win::{
     ForzaTitle, HidHideController, HidHideGuard, NativeHidPad, PadSource, QpcClock, ThreadPriority,
     WinError, connected_slots, detect_running_game, dos_path_to_nt_device_path,
@@ -45,8 +45,6 @@ pub struct SupervisorLogic {
     cloak_applied_after_game: bool,
     game_running: bool,
     game_title: Option<ForzaTitle>,
-    last_drivetrain: Drivetrain,
-    last_override_enabled: bool,
 }
 
 impl Default for SupervisorLogic {
@@ -65,8 +63,6 @@ impl SupervisorLogic {
             cloak_applied_after_game: false,
             game_running: false,
             game_title: None,
-            last_drivetrain: Drivetrain::Unknown,
-            last_override_enabled: false,
         }
     }
 
@@ -168,39 +164,6 @@ impl SupervisorLogic {
     #[inline]
     pub const fn game_title(&self) -> Option<ForzaTitle> {
         self.game_title
-    }
-
-    /// Checks whether a per-drivetrain [`ActiveConfig`] override update should be sent to Control.
-    pub fn check_drivetrain_override(
-        &mut self,
-        cfg: &AppConfig,
-        drivetrain: Drivetrain,
-        physical_pad_cloaked: bool,
-        force: bool,
-    ) -> Option<Option<ActiveConfig>> {
-        if !force
-            && drivetrain == self.last_drivetrain
-            && cfg.drivetrain_overrides_enabled == self.last_override_enabled
-        {
-            return None;
-        }
-        self.last_drivetrain = drivetrain;
-        self.last_override_enabled = cfg.drivetrain_overrides_enabled;
-
-        if !cfg.drivetrain_overrides_enabled {
-            return Some(None);
-        }
-        let has_override = match drivetrain {
-            Drivetrain::Rwd => cfg.rwd_override.is_some(),
-            Drivetrain::Awd => cfg.awd_override.is_some(),
-            Drivetrain::Fwd => cfg.fwd_override.is_some(),
-            Drivetrain::Unknown => false,
-        };
-        if has_override {
-            Some(Some(cfg.to_active_config(drivetrain, physical_pad_cloaked)))
-        } else {
-            Some(None)
-        }
     }
 }
 
@@ -346,16 +309,16 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
         detect_running_game().ok().flatten().map(|g| g.title)
     };
     if initial_game.is_some() {
-        logic.on_game_poll(initial_game, false, app_cfg.auto_hide, start_ns);
+        logic.on_game_poll(initial_game, false, true, start_ns);
     }
 
-    // Immediately activate HidHide on startup when auto_hide is enabled and a physical
-    // controller is connected, so Forza sees a clean cloaked state with zero settle delay.
-    if !cfg.dry_run && app_cfg.auto_hide && hidhide_available {
+    // Immediately activate HidHide on startup when a physical controller is connected,
+    // so Forza sees a clean cloaked state with zero settle delay (auto-hide is always on).
+    if !cfg.dry_run && hidhide_available {
         let current_instances = enumerate_physical_gamepad_instances().unwrap_or_default();
         let cloakable = filter_cloakable_devices(&current_instances, &cfg.excluded_virtual_ids);
         if !cloakable.is_empty() {
-            let allowlist = build_hidhide_allowlist(&app_cfg.hidhide_allowlist);
+            let allowlist = build_hidhide_allowlist(&[]);
             if let Ok(guard) =
                 HidHideGuard::activate_live(&allowlist, &cloakable, &cfg.excluded_virtual_ids)
             {
@@ -366,7 +329,7 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
     }
 
     if initial_game.is_some() && hidhide_guard.is_some() {
-        logic.on_game_poll(initial_game, true, app_cfg.auto_hide, start_ns);
+        logic.on_game_poll(initial_game, true, true, start_ns);
     }
 
     publish_status(
@@ -492,83 +455,19 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
                 EngineCmd::ApplyConfig(new_cfg) => {
                     let mut next = *new_cfg;
                     next.sanitize();
-                    let timing_changed = next.control_hz != app_cfg.control_hz
-                        || next.pacing_mode != app_cfg.pacing_mode;
                     let port_changed = next.udp_port != app_cfg.udp_port;
-                    let backend_changed = next.input_backend != app_cfg.input_backend;
-                    let hide_changed = next.auto_hide != app_cfg.auto_hide
-                        || next.hidhide_allowlist != app_cfg.hidhide_allowlist;
-                    let csv_changed = next.debug_csv != app_cfg.debug_csv;
-
                     app_cfg = next;
 
-                    if timing_changed {
-                        let _ = cfg.control_tx.push(ControlCommand::SetLoopTiming {
-                            hz: app_cfg.control_hz,
-                            pacing_mode: app_cfg.pacing_mode,
-                        });
-                    }
                     if port_changed {
                         cfg.shared
                             .desired_udp_port
                             .store(app_cfg.udp_port, Ordering::Relaxed);
-                    }
-                    if backend_changed && !cfg.dry_run {
-                        attached_backend = None;
-                        attached_slot = None;
-                        let _ = cfg
-                            .control_tx
-                            .push(ControlCommand::SwapPad(PadSource::None));
-                        let _ = cfg.rumble_tx.push(RumbleTarget::None);
-                        last_slot_watch_ns = 0;
-                    }
-                    if hide_changed && !cfg.dry_run {
-                        if app_cfg.auto_hide {
-                            hidhide_guard = None;
-                            last_reconcile_ns = 0;
-                        } else {
-                            hidhide_guard = None;
-                            publish_status(
-                                make_status(
-                                    &logic,
-                                    hidhide_available,
-                                    false,
-                                    attached_slot,
-                                    attached_backend,
-                                    false,
-                                    last_heal_cycled,
-                                    last_heal_failed,
-                                ),
-                                &mut cfg.control_tx,
-                                &cfg.shared,
-                            );
-                        }
-                    }
-                    if csv_changed {
-                        let _ = cfg
-                            .control_tx
-                            .push(ControlCommand::SetDebugCsv(app_cfg.debug_csv));
-                        let _ = cfg.io_tx.send(IoCmd::SetDebugCsv {
-                            enabled: app_cfg.debug_csv,
-                            path: None,
-                        });
-                    }
-
-                    if let Some(ov) = logic.check_drivetrain_override(
-                        &app_cfg,
-                        cfg.shared.drivetrain(),
-                        hidhide_guard.is_some(),
-                        true,
-                    ) {
-                        let _ = cfg.control_tx.push(ControlCommand::SetConfigOverride(ov));
                     }
 
                     let _ = cfg.io_tx.send(IoCmd::SaveConfig(Box::new(app_cfg.clone())));
                 }
                 EngineCmd::SetLoopTiming { hz, pacing_mode } => {
                     let snapped = snap_control_hz(hz);
-                    app_cfg.control_hz = snapped;
-                    app_cfg.pacing_mode = pacing_mode;
                     let _ = cfg.control_tx.push(ControlCommand::SetLoopTiming {
                         hz: snapped,
                         pacing_mode,
@@ -583,54 +482,6 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
                     cfg.shared
                         .desired_udp_port
                         .store(clamped, Ordering::Relaxed);
-                }
-                EngineCmd::SetInputBackend(backend) => {
-                    if app_cfg.input_backend != backend {
-                        app_cfg.input_backend = backend;
-                        if !cfg.dry_run {
-                            attached_backend = None;
-                            attached_slot = None;
-                            let _ = cfg
-                                .control_tx
-                                .push(ControlCommand::SwapPad(PadSource::None));
-                            let _ = cfg.rumble_tx.push(RumbleTarget::None);
-                            last_slot_watch_ns = 0;
-                        }
-                    }
-                }
-                EngineCmd::SetAutoHide(enabled) => {
-                    app_cfg.auto_hide = enabled;
-                    if !enabled {
-                        hidhide_guard = None;
-                        publish_status(
-                            make_status(
-                                &logic,
-                                hidhide_available,
-                                false,
-                                attached_slot,
-                                attached_backend,
-                                false,
-                                last_heal_cycled,
-                                last_heal_failed,
-                            ),
-                            &mut cfg.control_tx,
-                            &cfg.shared,
-                        );
-                    } else if !cfg.dry_run {
-                        last_reconcile_ns = 0;
-                    }
-                }
-                EngineCmd::SetHidHideAllowlist(apps) => {
-                    app_cfg.hidhide_allowlist = apps;
-                    if !cfg.dry_run && app_cfg.auto_hide {
-                        hidhide_guard = None;
-                        last_reconcile_ns = 0;
-                    }
-                }
-                EngineCmd::SetDebugCsv { enabled, path } => {
-                    app_cfg.debug_csv = enabled;
-                    let _ = cfg.control_tx.push(ControlCommand::SetDebugCsv(enabled));
-                    let _ = cfg.io_tx.send(IoCmd::SetDebugCsv { enabled, path });
                 }
                 EngineCmd::HealUsbNow => {
                     if !cfg.dry_run {
@@ -672,16 +523,6 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
 
         let now_ns = cfg.clock.now_ns();
 
-        // 2. Check per-drivetrain override updates (zero cost unless drivetrain changed).
-        if let Some(ov) = logic.check_drivetrain_override(
-            &app_cfg,
-            cfg.shared.drivetrain(),
-            hidhide_guard.is_some(),
-            false,
-        ) {
-            let _ = cfg.control_tx.push(ControlCommand::SetConfigOverride(ov));
-        }
-
         if cfg.dry_run {
             continue;
         }
@@ -710,7 +551,7 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
                 }
 
                 if let Some((pad_src, rumble_target, slot, backend)) =
-                    attach_physical_pad(app_cfg.input_backend, cfg.vigem_slot)
+                    attach_physical_pad(InputBackend::XInput, cfg.vigem_slot)
                 {
                     attached_backend = Some(backend);
                     attached_slot = slot;
@@ -742,7 +583,7 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
             let prev_after = logic.cloak_applied_after_game();
 
             let detected = detect_running_game().ok().flatten().map(|g| g.title);
-            logic.on_game_poll(detected, hidhide_guard.is_some(), app_cfg.auto_hide, now_ns);
+            logic.on_game_poll(detected, hidhide_guard.is_some(), true, now_ns);
 
             if logic.game_running() != prev_running
                 || logic.game_title() != prev_title
@@ -766,9 +607,7 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
         }
 
         // 5. 3 s deterministic HidHide physical gamepad hot-plug reconciliation.
-        if app_cfg.auto_hide
-            && now_ns.saturating_sub(last_reconcile_ns) >= DEVICE_RECONCILE_INTERVAL_NS
-        {
+        if now_ns.saturating_sub(last_reconcile_ns) >= DEVICE_RECONCILE_INTERVAL_NS {
             last_reconcile_ns = now_ns;
             hidhide_available = HidHideController::new().is_available();
 
@@ -781,7 +620,7 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
                     let cloakable =
                         filter_cloakable_devices(&current_instances, &cfg.excluded_virtual_ids);
                     if !cloakable.is_empty() {
-                        let allowlist = build_hidhide_allowlist(&app_cfg.hidhide_allowlist);
+                        let allowlist = build_hidhide_allowlist(&[]);
                         match HidHideGuard::activate_live(
                             &allowlist,
                             &cloakable,
@@ -790,12 +629,7 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
                             Ok(guard) => {
                                 hidhide_guard = Some(guard);
                                 if logic.game_running() {
-                                    logic.on_game_poll(
-                                        logic.game_title(),
-                                        true,
-                                        app_cfg.auto_hide,
-                                        now_ns,
-                                    );
+                                    logic.on_game_poll(logic.game_title(), true, true, now_ns);
                                 }
                                 publish_status(
                                     make_status(
@@ -846,7 +680,6 @@ fn run_supervisor(mut cfg: SupervisorConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opplock_core::FfbTuning;
 
     #[test]
     fn supervisor_logic_enforces_reenum_cooldown_and_settle_window() {
@@ -915,28 +748,5 @@ mod tests {
         assert!(!logic.cloak_applied_after_game());
         logic.on_game_poll(Some(ForzaTitle::ForzaHorizon6), true, true, 26_000_000_000);
         assert!(logic.cloak_applied_after_game());
-    }
-
-    #[test]
-    fn supervisor_logic_emits_drivetrain_override_only_on_change() {
-        let mut logic = SupervisorLogic::new();
-        let cfg = AppConfig {
-            drivetrain_overrides_enabled: true,
-            rwd_override: Some(FfbTuning {
-                self_align: 80.0,
-                ..FfbTuning::default()
-            }),
-            ..AppConfig::default()
-        };
-
-        let first = logic.check_drivetrain_override(&cfg, Drivetrain::Rwd, false, false);
-        assert!(matches!(first, Some(Some(_))));
-        assert!(
-            logic
-                .check_drivetrain_override(&cfg, Drivetrain::Rwd, false, false)
-                .is_none()
-        );
-        let awd = logic.check_drivetrain_override(&cfg, Drivetrain::Awd, false, false);
-        assert_eq!(awd, Some(None));
     }
 }

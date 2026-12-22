@@ -21,14 +21,17 @@
 //!   1:1 stick mapping in straight/grip driving; critically damped column plus turbulent
 //!   hydraulic orifice damping during passive drift unwind.
 
+use crate::cars::Drivetrain;
 use crate::config::ActiveConfig;
 use crate::constants::{
-    BETA_DEADBAND, DRIFT_BLEND_RAD, INERTIA_STRAIGHT, K_COLUMN, K_HAND_MAX, K_HAND_MIN,
-    K_HAND_PALM, K_ROAD_BASE, LOCK_ANGLE_RAD, ROAD_ACTIVE_SPAN_RAD, SLIDE_ENV_SPAN_RAD,
-    SLIDE_ENV_START_RAD, SPEED_GATE_RAMP_KMH, SPEED_SENS_FLOOR, SPEED_SENS_REF_KMH,
-    SUBSTEP_2_DT_THRESHOLD, SUBSTEP_4_DT_THRESHOLD, TAU_BETA, TAU_DBETA, TAU_SLIDE_ATTACK,
-    TAU_SLIDE_RELEASE, TAU_UNDERSTEER, TAU_YAW, UNDERSTEER_FRONT_MIN, UNDERSTEER_MAX_ATTEN,
-    UNDERSTEER_SLIP_MARGIN, UNDERSTEER_SLIP_SPAN, ZETA_CRITICAL,
+    AUTO_CAR_AWD_ANGLE_HI_DEG, AUTO_CAR_AWD_ANGLE_LO_DEG, AUTO_CAR_AWD_FLOOR,
+    AUTO_CAR_AWD_RATE_PER_S, AUTO_CAR_FWD_FACTOR, AUTO_CAR_RWD_FACTOR, BETA_DEADBAND,
+    DRIFT_BLEND_RAD, INERTIA_STRAIGHT, K_COLUMN, K_HAND_MAX, K_HAND_MIN, K_HAND_PALM, K_ROAD_BASE,
+    LOCK_ANGLE_RAD, ROAD_ACTIVE_SPAN_RAD, SLIDE_ENV_SPAN_RAD, SLIDE_ENV_START_RAD,
+    SPEED_GATE_RAMP_KMH, SPEED_SENS_FLOOR, SPEED_SENS_REF_KMH, SUBSTEP_2_DT_THRESHOLD,
+    SUBSTEP_4_DT_THRESHOLD, TAU_BETA, TAU_DBETA, TAU_SLIDE_ATTACK, TAU_SLIDE_RELEASE,
+    TAU_UNDERSTEER, TAU_YAW, UNDERSTEER_FRONT_MIN, UNDERSTEER_MAX_ATTEN, UNDERSTEER_SLIP_MARGIN,
+    UNDERSTEER_SLIP_SPAN, ZETA_CRITICAL,
 };
 use crate::telemetry::Telemetry;
 
@@ -62,6 +65,8 @@ pub struct VirtualFfbWheel {
     yaw_f: f32,
     slide_env: f32,
     understeer_f: f32,
+    last_drivetrain: Drivetrain,
+    awd_adapt: f32,
 }
 
 impl Default for VirtualFfbWheel {
@@ -81,6 +86,8 @@ impl VirtualFfbWheel {
             yaw_f: 0.0,
             slide_env: 0.0,
             understeer_f: 1.0,
+            last_drivetrain: Drivetrain::Unknown,
+            awd_adapt: 1.0,
         }
     }
 
@@ -94,6 +101,8 @@ impl VirtualFfbWheel {
         self.yaw_f = 0.0;
         self.slide_env = 0.0;
         self.understeer_f = 1.0;
+        self.last_drivetrain = Drivetrain::Unknown;
+        self.awd_adapt = 1.0;
     }
 
     /// Current virtual wheel angular position `theta in [-1.0, 1.0]`.
@@ -118,6 +127,7 @@ impl VirtualFfbWheel {
     ///
     /// - `stick_x`: normalized physical left stick in `[-1.0, 1.0]` (after inner deadzone).
     /// - `tm`: current vehicle telemetry snapshot.
+    /// - `drivetrain`: live Forza `DrivetrainType` (used by Auto car adjust).
     /// - `telemetry_alive`: `true` when Forza is actively driving (`IsRaceOn != 0` and fresh).
     /// - `cfg`: precomputed 64-byte [`ActiveConfig`].
     /// - `dt`: elapsed step duration in seconds.
@@ -128,6 +138,7 @@ impl VirtualFfbWheel {
         &mut self,
         stick_x: f32,
         tm: &Telemetry,
+        drivetrain: Drivetrain,
         telemetry_alive: bool,
         cfg: &ActiveConfig,
         dt: f32,
@@ -147,6 +158,7 @@ impl VirtualFfbWheel {
             self.yaw_f = 0.0;
             self.slide_env = 0.0;
             self.understeer_f = 1.0;
+            self.awd_adapt = 1.0;
             return (
                 stick,
                 FfbTelemetry {
@@ -222,6 +234,45 @@ impl VirtualFfbWheel {
         let alpha_us = 1.0 - (-dt / TAU_UNDERSTEER).exp();
         self.understeer_f += alpha_us * (target_understeer_gate - self.understeer_f);
 
+        // 3b. Drivetrain memory & Auto car adjust strength factor.
+        // When Forza reports a known drivetrain, remember it so menus/brief gaps keep the
+        // last car's adaptation. AWD strength follows the drift angle smoothly (slew-limited)
+        // so the driven front axle never gets RWD-tuned countersteer at shallow angles.
+        if drivetrain != Drivetrain::Unknown && drivetrain != self.last_drivetrain {
+            self.last_drivetrain = drivetrain;
+            self.awd_adapt = if drivetrain == Drivetrain::Awd {
+                AUTO_CAR_AWD_FLOOR
+            } else {
+                1.0
+            };
+        }
+        let effective_drivetrain = if drivetrain == Drivetrain::Unknown {
+            self.last_drivetrain
+        } else {
+            drivetrain
+        };
+        let auto_factor = if cfg.auto_car_adjust() {
+            match effective_drivetrain {
+                Drivetrain::Fwd => AUTO_CAR_FWD_FACTOR,
+                Drivetrain::Rwd | Drivetrain::Unknown => AUTO_CAR_RWD_FACTOR,
+                Drivetrain::Awd => {
+                    let angle_deg = self.beta_f.abs().to_degrees();
+                    let t = ((angle_deg - AUTO_CAR_AWD_ANGLE_LO_DEG)
+                        / (AUTO_CAR_AWD_ANGLE_HI_DEG - AUTO_CAR_AWD_ANGLE_LO_DEG))
+                        .clamp(0.0, 1.0);
+                    let share =
+                        AUTO_CAR_AWD_FLOOR + (1.0 - AUTO_CAR_AWD_FLOOR) * t * t * (3.0 - 2.0 * t);
+                    let step = AUTO_CAR_AWD_RATE_PER_S * dt;
+                    self.awd_adapt += (share - self.awd_adapt).clamp(-step, step);
+                    self.awd_adapt
+                }
+            }
+        } else {
+            self.awd_adapt = 1.0;
+            1.0
+        };
+        let k_caster_eff = cfg.k_caster * auto_factor;
+
         // 4. Drift-gated stick shaping (1:1 linear straight-line; progressive expo mid-drift).
         let expo_eff = 1.0 + (cfg.steer_expo - 1.0) * self.slide_env;
         let stick_shaped = if stick == 0.0 || (expo_eff - 1.0).abs() < 1e-4 {
@@ -234,7 +285,7 @@ impl VirtualFfbWheel {
         let straight_scale = (1.0 - cfg.speed_sens_k * (spd_kmh / SPEED_SENS_REF_KMH).min(1.0))
             .max(SPEED_SENS_FLOOR);
         let speed_scale = straight_scale + (1.0 - straight_scale) * drift_blend;
-        let u_target = stick_shaped * speed_scale;
+        let u_target_raw = stick_shaped * speed_scale;
 
         // 5. Road velocity-aligned caster target + yaw-rate stabilizer.
         let beta_pred = self.beta_f + cfg.lead_time_s * self.dbeta_f;
@@ -246,7 +297,7 @@ impl VirtualFfbWheel {
         };
 
         let brake_factor = (1.0 - cfg.brake_release * tm.brake.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-        let theta_caster = -cfg.k_caster
+        let theta_caster = -k_caster_eff
             * speed_gate
             * brake_factor
             * self.understeer_f
@@ -256,7 +307,7 @@ impl VirtualFfbWheel {
 
         // 6. Biomechanical variable hand impedance + pneumatic trail yield.
         // Zero road centering fight in straight/grip driving or when both FFB gains are 0.
-        let ffb_presence = (cfg.k_caster / 0.50)
+        let ffb_presence = (k_caster_eff / 0.50)
             .clamp(0.0, 1.0)
             .max((cfg.k_yaw / 0.15).clamp(0.0, 1.0));
         let road_active = self
@@ -271,10 +322,22 @@ impl VirtualFfbWheel {
         } else {
             0.0
         };
+
+        // CarX-style override ("Contra-esterço soberano"): as the slide builds, stick held
+        // into the slide is released and the automatic countersteer no longer yields, so the
+        // virtual wheel takes over. Outside a slide (slide_env == 0) nothing changes.
+        let override_blend = if cfg.carx_override() {
+            self.slide_env
+        } else {
+            0.0
+        };
+        let u_target = u_target_raw * (1.0 - override_blend * oppose);
+
         let grip_t = ((cfg.k_hand - K_HAND_MIN) / (K_HAND_MAX - K_HAND_MIN)).clamp(0.0, 1.0);
         // Hardware-fast x^1.5 curve (oppose * sqrt(oppose)) avoids libm powf on hot path.
         let oppose_curve = oppose * oppose.sqrt();
-        let trail_yield = (1.0 - (0.65 + 0.35 * grip_t) * oppose_curve).clamp(0.0, 1.0);
+        let trail_yield_raw = (1.0 - (0.65 + 0.35 * grip_t) * oppose_curve).clamp(0.0, 1.0);
+        let trail_yield = 1.0 - (1.0 - trail_yield_raw) * (1.0 - override_blend);
 
         let theta_eq = if u_target * theta_road > 0.0 {
             // Driver steering WITH countersteer assists additively against the lock stop.

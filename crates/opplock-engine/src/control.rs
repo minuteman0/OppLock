@@ -36,7 +36,6 @@ pub struct ControlRuntime {
     router: ButtonRouter,
     telemetry_rx: triple_buffer::Output<TelemetrySnapshot>,
     config_rx: triple_buffer::Output<ActiveConfig>,
-    config_override: Option<ActiveConfig>,
     ui_tx: triple_buffer::Input<UiSnapshot>,
     cmd_rx: rtrb::Consumer<ControlCommand>,
     event_tx: rtrb::Producer<EngineEvent>,
@@ -92,7 +91,6 @@ impl ControlRuntime {
             router: ButtonRouter::new(),
             telemetry_rx: init.telemetry_rx,
             config_rx: init.config_rx,
-            config_override: None,
             ui_tx: init.ui_tx,
             cmd_rx: init.cmd_rx,
             event_tx: init.event_tx,
@@ -164,9 +162,6 @@ impl ControlRuntime {
                     }
                     force_ui_publish = true;
                 }
-                ControlCommand::SetConfigOverride(ov) => {
-                    self.config_override = ov;
-                }
                 ControlCommand::SetVirtualPad(mut vp) => {
                     self.supervisor_status.vigem_slot =
                         vp.as_mut().and_then(VirtualXboxPad::user_index);
@@ -176,9 +171,6 @@ impl ControlRuntime {
                 ControlCommand::UpdateSupervisorStatus(st) => {
                     self.supervisor_status = st;
                     force_ui_publish = true;
-                }
-                ControlCommand::SetDebugCsv(enabled) => {
-                    self.debug_csv = enabled;
                 }
                 ControlCommand::ResetFfb => {
                     self.wheel.reset();
@@ -194,9 +186,7 @@ impl ControlRuntime {
 
         // 2. Wait-free reads of latest telemetry & hot ActiveConfig.
         let tm_snap = *self.telemetry_rx.read();
-        let mut cfg = self
-            .config_override
-            .unwrap_or_else(|| *self.config_rx.read());
+        let mut cfg = *self.config_rx.read();
         cfg.physical_pad_cloaked = self.shared.physical_pad_cloaked.load(Ordering::Relaxed);
 
         // 3. Step duration & smoothed actual Hz.
@@ -235,6 +225,7 @@ impl ControlRuntime {
         let (steer_x, ffb_diag) = self.wheel.update(
             raw_stick_x,
             &tm_snap.frame.telemetry,
+            tm_snap.frame.engine.drivetrain,
             telemetry_alive,
             &cfg,
             dt_s,

@@ -1,317 +1,303 @@
-//! Presets bar, per-drivetrain quick toggle, and the 5 primary Virtual FFB Wheel sliders
-//! with lock-free live publishing and physics tooltips.
+//! Painel principal minimalista: botão de ativar assistência e os 7 ajustes na ordem definida.
 
 use std::ops::RangeInclusive;
 
-use eframe::egui::{self, CornerRadius, Ui, Vec2};
+use eframe::egui::{self, CornerRadius, Frame, Margin, Ui, Vec2};
 use opplock_core::constants::{
-    GAME_DZ_DEFAULT, GAME_DZ_MAX, GAME_DZ_MIN, SELF_ALIGN_DEFAULT, SELF_ALIGN_MAX, SELF_ALIGN_MIN,
-    WHEEL_WEIGHT_DEFAULT, WHEEL_WEIGHT_MAX, WHEEL_WEIGHT_MIN, YAW_DAMPING_DEFAULT, YAW_DAMPING_MAX,
-    YAW_DAMPING_MIN,
+    DRIVER_GRIP_DEFAULT, DRIVER_GRIP_MAX, DRIVER_GRIP_MIN, MIN_SPEED_DEFAULT, MIN_SPEED_MAX,
+    MIN_SPEED_MIN, SELF_ALIGN_DEFAULT, SELF_ALIGN_MAX, SELF_ALIGN_MIN, STEER_EXPO_DEFAULT,
+    STEER_EXPO_MAX, STEER_EXPO_MIN, YAW_DAMPING_DEFAULT, YAW_DAMPING_MAX, YAW_DAMPING_MIN,
 };
+use opplock_engine::UiSnapshot;
 
-use crate::state::{TuningScope, UiActions, UiState};
-use crate::theme::{Palette, card_frame, chip_button, mono_text, stroke, toggle_switch};
+use crate::state::{UiActions, UiState};
+use crate::theme::{Palette, card_frame, lerp_color, mono_text, stroke, toggle_switch_sized};
 
-/// Renders the Presets bar, Per-Drivetrain scope selector, and 5 primary Virtual FFB sliders.
-pub fn show_ffb_controls(ui: &mut Ui, p: &Palette, state: &mut UiState, actions: &mut UiActions) {
+/// Largura máxima da coluna central minimalista.
+const CONTENT_MAX_WIDTH: f32 = 424.0;
+
+/// Renderiza o painel principal completo.
+pub fn show_main_panel(
+    ui: &mut Ui,
+    p: &Palette,
+    state: &mut UiState,
+    snap: &UiSnapshot,
+    actions: &mut UiActions,
+) {
     let s = state.strings();
 
-    card_frame(p).show(ui, |ui| {
-        // ── Header + Per-Drivetrain Toggle ──────────────────────────────────
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(s.sec_ffb_tuning.to_uppercase())
-                    .size(10.5)
-                    .strong()
-                    .color(p.text_muted),
-            );
+    ui.add_space(18.0);
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(s.btn_reset)
-                                .size(10.5)
-                                .color(p.text_secondary),
+    centered_column(ui, CONTENT_MAX_WIDTH, |ui| {
+        // ── Botão principal: Ativar assistência ────────────────────────────────────────
+        let enabled = state.config.enabled;
+        let border = if enabled {
+            lerp_color(p.border, p.accent, 0.45)
+        } else {
+            p.border
+        };
+        Frame::NONE
+            .fill(p.bg_card)
+            .stroke(stroke(1.0, border))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::symmetric(18, 16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let lbl = ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(s.assist_toggle)
+                                .size(15.0)
+                                .strong()
+                                .color(p.text_primary),
                         )
-                        .fill(p.bg_well)
-                        .stroke(stroke(1.0, p.border))
-                        .corner_radius(CornerRadius::same(6)),
-                    )
-                    .on_hover_text("Reset current scope sliders to defaults")
-                    .clicked()
-                {
-                    state.reset_visible_tuning();
-                    actions.publish_hot = true;
-                    actions.apply_cold_now = true;
-                    actions.interacted = true;
-                }
-
-                ui.add_space(4.0);
-                let mut ov_on = state.config.drivetrain_overrides_enabled;
-                if toggle_switch(ui, p, &mut ov_on).changed() {
-                    state.config.drivetrain_overrides_enabled = ov_on;
-                    if !ov_on {
-                        state.tuning_scope = TuningScope::Global;
-                    }
-                    actions.publish_hot = true;
-                    actions.apply_cold_now = true;
-                    actions.interacted = true;
-                }
-                ui.label(
-                    egui::RichText::new(s.lbl_drivetrain_overrides)
-                        .size(10.5)
-                        .color(p.text_secondary),
-                );
-            });
-        });
-
-        // ── Per-Drivetrain Scope Selector (shown when overrides enabled) ─────
-        if state.config.drivetrain_overrides_enabled {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                for scope in [
-                    TuningScope::Global,
-                    TuningScope::Rwd,
-                    TuningScope::Awd,
-                    TuningScope::Fwd,
-                ] {
-                    let has_ov = match scope {
-                        TuningScope::Global => false,
-                        TuningScope::Rwd => state.config.rwd_override.is_some(),
-                        TuningScope::Awd => state.config.awd_override.is_some(),
-                        TuningScope::Fwd => state.config.fwd_override.is_some(),
-                    };
-                    let base = scope.label(s.scope_global);
-                    let label = if has_ov {
-                        format!("{base} *")
-                    } else {
-                        base.to_string()
-                    };
-                    if chip_button(ui, p, state.tuning_scope == scope, &label).clicked() {
-                        state.tuning_scope = scope;
+                        .sense(egui::Sense::click()),
+                    );
+                    if lbl.clicked() {
+                        state.config.enabled = !state.config.enabled;
+                        actions.publish_hot = true;
+                        actions.apply_cold_now = true;
                         actions.interacted = true;
                     }
-                }
-
-                if state.tuning_scope != TuningScope::Global && state.scope_has_override() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new("Clear").size(10.0).color(p.text_muted),
-                                )
-                                .frame(false),
-                            )
-                            .clicked()
-                        {
-                            state.clear_scope_override();
+                        let mut on = state.config.enabled;
+                        if toggle_switch_sized(ui, p, &mut on, Vec2::new(48.0, 26.0)).changed() {
+                            state.config.enabled = on;
                             actions.publish_hot = true;
                             actions.apply_cold_now = true;
                             actions.interacted = true;
                         }
                     });
-                }
+                });
             });
-        }
 
-        ui.add_space(6.0);
+        ui.add_space(12.0);
 
-        // ── Presets Strip ───────────────────────────────────────────────────
-        let preset_names: Vec<String> = state
-            .config
-            .presets
-            .iter()
-            .map(|pr| pr.name.clone())
-            .collect();
-        let active_name = state.config.active_preset.clone();
+        // ── 5 sliders: Potência, Centralização, Curva, Resposta, Velocidade ────────────
+        card_frame(p).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let mut tuning = state.config.tuning;
+            let mut changed = false;
 
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
-            for name in &preset_names {
-                let selected = state.tuning_scope == TuningScope::Global && active_name == *name;
-                if chip_button(ui, p, selected, name).clicked() {
-                    state.apply_preset(name);
-                    actions.publish_hot = true;
-                    actions.apply_cold_now = true;
-                    actions.interacted = true;
-                }
-            }
+            changed |= slider_row(
+                ui,
+                p,
+                s.lbl_assist_power,
+                s.tip_assist_power,
+                s.reset_hint,
+                &mut tuning.self_align,
+                SELF_ALIGN_MIN..=SELF_ALIGN_MAX,
+                SELF_ALIGN_DEFAULT,
+                "%",
+                0,
+            );
+            changed |= slider_row(
+                ui,
+                p,
+                s.lbl_self_centering,
+                s.tip_self_centering,
+                s.reset_hint,
+                &mut tuning.yaw_damping,
+                YAW_DAMPING_MIN..=YAW_DAMPING_MAX,
+                YAW_DAMPING_DEFAULT,
+                "%",
+                0,
+            );
+            changed |= slider_row(
+                ui,
+                p,
+                s.lbl_input_curve,
+                s.tip_input_curve,
+                s.reset_hint,
+                &mut tuning.steer_expo,
+                STEER_EXPO_MIN..=STEER_EXPO_MAX,
+                STEER_EXPO_DEFAULT,
+                "",
+                2,
+            );
+            changed |= slider_row(
+                ui,
+                p,
+                s.lbl_wheel_response,
+                s.tip_wheel_response,
+                s.reset_hint,
+                &mut tuning.driver_grip,
+                DRIVER_GRIP_MIN..=DRIVER_GRIP_MAX,
+                DRIVER_GRIP_DEFAULT,
+                "%",
+                0,
+            );
+            changed |= slider_row(
+                ui,
+                p,
+                s.lbl_activation_speed,
+                s.tip_activation_speed,
+                s.reset_hint,
+                &mut tuning.min_speed,
+                MIN_SPEED_MIN..=MIN_SPEED_MAX,
+                MIN_SPEED_DEFAULT,
+                " km/h",
+                0,
+            );
 
-            if chip_button(ui, p, state.preset_save_open, s.btn_save_preset).clicked() {
-                state.preset_save_open = !state.preset_save_open;
+            if changed {
+                tuning.sanitize();
+                state.config.tuning = tuning;
+                actions.publish_hot = true;
+                actions.mark_cold_dirty = true;
                 actions.interacted = true;
             }
         });
 
-        // Inline save / delete preset drawer
-        if state.preset_save_open {
-            ui.add_space(5.0);
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.new_preset_name)
-                        .hint_text("Preset name...")
-                        .desired_width(170.0),
-                );
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(s.btn_apply)
-                                .size(11.0)
-                                .strong()
-                                .color(p.accent),
-                        )
-                        .fill(p.accent_soft)
-                        .stroke(stroke(1.0, p.accent))
-                        .corner_radius(CornerRadius::same(6)),
-                    )
-                    .clicked()
-                {
-                    let name = state.new_preset_name.clone();
-                    if state.save_current_preset(&name) {
-                        state.new_preset_name.clear();
-                        state.preset_save_open = false;
-                        state.set_toast(format!("Saved preset \"{name}\""), false);
-                        actions.apply_cold_now = true;
-                    } else {
-                        state.set_toast("Enter a valid preset name (1-32 chars)", true);
-                    }
-                    actions.interacted = true;
-                }
+        ui.add_space(12.0);
 
-                if state.config.presets.len() > 1
-                    && ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(s.btn_remove)
-                                    .size(10.5)
-                                    .color(p.crimson),
-                            )
-                            .fill(p.crimson_soft)
-                            .stroke(stroke(1.0, p.crimson))
-                            .corner_radius(CornerRadius::same(6)),
-                        )
-                        .on_hover_text("Delete currently active preset")
-                        .clicked()
-                {
-                    let target = state.config.active_preset.clone();
-                    if state.delete_preset(&target) {
-                        state.set_toast(format!("Deleted preset \"{target}\""), false);
-                        actions.apply_cold_now = true;
-                    }
-                    actions.interacted = true;
-                }
-            });
-        }
+        // ── 2 toggles: Ajuste automático por carro + Contra-esterço soberano ──────────
+        card_frame(p).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let mut auto_adjust = state.config.auto_car_adjust;
+            if toggle_row(
+                ui,
+                p,
+                s.lbl_auto_car_adjust,
+                s.tip_auto_car_adjust,
+                &mut auto_adjust,
+            ) {
+                state.config.auto_car_adjust = auto_adjust;
+                actions.publish_hot = true;
+                actions.apply_cold_now = true;
+                actions.interacted = true;
+            }
 
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(4.0);
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
 
-        // ── 4 Primary Decoupled Virtual FFB Sliders ─────────────────────────
-        let mut tuning = state.visible_tuning();
-        let mut changed = false;
+            let mut carx = state.config.carx_override;
+            if toggle_row(ui, p, s.lbl_carx_override, s.tip_carx_override, &mut carx) {
+                state.config.carx_override = carx;
+                actions.publish_hot = true;
+                actions.apply_cold_now = true;
+                actions.interacted = true;
+            }
+        });
 
-        changed |= ffb_slider_row(
-            ui,
-            p,
-            s.lbl_self_align,
-            s.tip_self_align,
-            &mut tuning.self_align,
-            SELF_ALIGN_MIN..=SELF_ALIGN_MAX,
-            SELF_ALIGN_DEFAULT,
-            "%",
-            0,
-        );
-        changed |= ffb_slider_row(
-            ui,
-            p,
-            s.lbl_yaw_damping,
-            s.tip_yaw_damping,
-            &mut tuning.yaw_damping,
-            YAW_DAMPING_MIN..=YAW_DAMPING_MAX,
-            YAW_DAMPING_DEFAULT,
-            "%",
-            0,
-        );
-        changed |= ffb_slider_row(
-            ui,
-            p,
-            s.lbl_wheel_weight,
-            s.tip_wheel_weight,
-            &mut tuning.wheel_weight,
-            WHEEL_WEIGHT_MIN..=WHEEL_WEIGHT_MAX,
-            WHEEL_WEIGHT_DEFAULT,
-            "%",
-            0,
-        );
-        changed |= ffb_slider_row(
-            ui,
-            p,
-            s.lbl_game_dz,
-            s.tip_game_dz,
-            &mut tuning.game_dz,
-            GAME_DZ_MIN..=GAME_DZ_MAX,
-            GAME_DZ_DEFAULT,
-            "%",
-            0,
-        );
-        ui.label(
-            egui::RichText::new(s.hint_game_dz)
-                .size(10.0)
-                .color(p.text_muted),
-        );
-
-        if changed {
-            tuning.sanitize();
-            *state.visible_tuning_mut() = tuning;
-            actions.publish_hot = true;
-            actions.mark_cold_dirty = true;
-            actions.interacted = true;
-        }
+        // Mantém o snapshot vivo para futuras indicações sem poluir a tela minimalista.
+        let _ = snap;
     });
 }
 
-/// Reusable sleek slider row with hover tooltip, tabular value badge, and double-click reset.
+fn centered_column(ui: &mut Ui, max_width: f32, add_contents: impl FnOnce(&mut Ui)) {
+    let available = ui.available_width();
+    let width = available.min(max_width);
+    let pad = ((available - width) * 0.5).max(0.0);
+    ui.horizontal(|ui| {
+        ui.add_space(pad);
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            add_contents(ui);
+        });
+    });
+}
+
+/// Linha de slider com rótulo, tooltip, valor tabular e reset por duplo clique.
 #[allow(clippy::too_many_arguments)]
-pub fn ffb_slider_row(
+pub fn slider_row(
     ui: &mut Ui,
     p: &Palette,
     label: &str,
     tooltip: &str,
+    reset_hint: &str,
     value: &mut f32,
     range: RangeInclusive<f32>,
     default_val: f32,
     suffix: &str,
     decimals: usize,
 ) -> bool {
+    slider_row_sized(
+        ui,
+        p,
+        label,
+        tooltip,
+        reset_hint,
+        value,
+        range,
+        default_val,
+        suffix,
+        decimals,
+        166.0,
+        62.0,
+    )
+}
+
+/// Versão compacta da linha de slider para a janela de Configurações.
+#[allow(clippy::too_many_arguments)]
+pub fn compact_slider_row(
+    ui: &mut Ui,
+    p: &Palette,
+    label: &str,
+    tooltip: &str,
+    reset_hint: &str,
+    value: &mut f32,
+    range: RangeInclusive<f32>,
+    default_val: f32,
+    suffix: &str,
+    decimals: usize,
+) -> bool {
+    slider_row_sized(
+        ui,
+        p,
+        label,
+        tooltip,
+        reset_hint,
+        value,
+        range,
+        default_val,
+        suffix,
+        decimals,
+        96.0,
+        48.0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn slider_row_sized(
+    ui: &mut Ui,
+    p: &Palette,
+    label: &str,
+    tooltip: &str,
+    reset_hint: &str,
+    value: &mut f32,
+    range: RangeInclusive<f32>,
+    default_val: f32,
+    suffix: &str,
+    decimals: usize,
+    label_w: f32,
+    val_w: f32,
+) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         let lbl_resp = ui
             .allocate_ui_with_layout(
-                Vec2::new(124.0, 20.0),
+                Vec2::new(label_w, 22.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(label).size(11.5).color(p.text_primary),
+                            egui::RichText::new(label).size(11.0).color(p.text_primary),
                         )
                         .sense(egui::Sense::click()),
                     )
                 },
             )
             .inner
-            .on_hover_text(format!("{tooltip}\n\n(Double-click label to reset)"));
+            .on_hover_text(format!("{tooltip}\n\n{reset_hint}"));
 
         if lbl_resp.double_clicked() {
             *value = default_val;
             changed = true;
         }
 
-        let val_w = 60.0;
-        let slider_w = (ui.available_width() - val_w - 10.0).max(90.0);
+        let slider_w = (ui.available_width() - val_w - 8.0).max(60.0);
         ui.spacing_mut().slider_width = slider_w;
 
         let slider_resp = ui.add(
@@ -330,10 +316,34 @@ pub fn ffb_slider_row(
         let formatted = if decimals == 0 {
             format!("{:.0}{suffix}", *value)
         } else {
-            format!("{:.decimals$}{suffix}", *value)
+            format!("{:.decimals$}{suffix}", *value).replace('.', ",")
         };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(mono_text(formatted, 11.5, p.accent).strong());
+        });
+    });
+    changed
+}
+
+/// Linha com rótulo à esquerda e interruptor à direita. Retorna `true` quando alterado.
+pub fn toggle_row(ui: &mut Ui, p: &Palette, label: &str, tooltip: &str, on: &mut bool) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let lbl = ui
+            .add(
+                egui::Label::new(egui::RichText::new(label).size(12.0).color(p.text_primary))
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_text(tooltip);
+        if lbl.clicked() {
+            *on = !*on;
+            changed = true;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let resp = toggle_switch_sized(ui, p, on, Vec2::new(40.0, 22.0)).on_hover_text(tooltip);
+            if resp.changed() {
+                changed = true;
+            }
         });
     });
     changed

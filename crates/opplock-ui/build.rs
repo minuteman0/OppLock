@@ -76,8 +76,14 @@ END
     fs::write(&rc_path, rc_content).expect("write opplock.rc");
 
     // 3. Compile .rc -> .res using Windows SDK rc.exe (preferred) or llvm-rc fallback.
-    let rc_tool = find_resource_compiler()
-        .expect("could not find Windows SDK rc.exe or llvm-rc to compile Win32 resources");
+    // If neither resource compiler is available (e.g. GNU toolchain without Windows SDK),
+    // skip resource embedding so the binaries still build; MSVC releases embed them normally.
+    let Some(rc_tool) = find_resource_compiler() else {
+        println!(
+            "cargo:warning=rc.exe/llvm-rc not found; skipping Win32 resources (icon/manifest)"
+        );
+        return;
+    };
     let is_llvm = rc_tool
         .file_name()
         .and_then(|s| s.to_str())
@@ -210,23 +216,19 @@ fn write_icon_ico(path: &Path) -> std::io::Result<()> {
             let mut rgba = [0u8, 0, 0, 0];
 
             if dist <= 15.0 {
-                rgba = [14, 19, 28, 255];
-                if (9.5..=12.6).contains(&dist) {
-                    rgba = [34, 211, 238, 255];
-                    if dy < -7.0 && dx.abs() <= 1.8 {
-                        rgba = [245, 158, 11, 255];
-                    }
-                } else if dist <= 3.0 {
-                    rgba = [34, 211, 238, 255];
-                } else if dist < 10.0 {
-                    let horiz = dy.abs() <= 1.35 && dx.abs() <= 9.6;
-                    let vert = dx.abs() <= 1.35 && (0.0..=9.6).contains(&dy);
-                    if horiz || vert {
-                        rgba = [34, 211, 238, 255];
-                    }
-                }
+                rgba = [5, 5, 6, 255];
                 if dist >= 14.0 {
-                    rgba = [48, 60, 82, 255];
+                    rgba = [42, 42, 48, 255];
+                } else if dist <= 2.8 {
+                    rgba = [34, 211, 238, 255];
+                } else if (9.2..=12.2).contains(&dist) {
+                    rgba = [245, 245, 247, 255];
+                } else if dist < 9.5 {
+                    let horiz = dy.abs() <= 1.3 && dx.abs() <= 9.2;
+                    let vert = dx.abs() <= 1.3 && (0.0..=9.2).contains(&dy);
+                    if horiz || vert {
+                        rgba = [245, 245, 247, 255];
+                    }
                 }
             }
 

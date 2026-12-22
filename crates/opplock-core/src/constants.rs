@@ -4,7 +4,7 @@
 pub const FORZA_DASH_MIN_BYTES: usize = 324;
 
 /// Default UDP port for Forza Data Out telemetry.
-pub const DEFAULT_UDP_PORT: u16 = 21337;
+pub const DEFAULT_UDP_PORT: u16 = 20777;
 /// Minimum user-configurable UDP port (IANA registered port range start).
 pub const MIN_UDP_PORT: u16 = 1024;
 /// Maximum user-configurable UDP port (IANA registered port range end).
@@ -176,6 +176,21 @@ pub const UNDERSTEER_SLIP_MARGIN: f32 = 0.25;
 pub const UNDERSTEER_SLIP_SPAN: f32 = 0.85;
 /// Maximum attenuation of self-aligning pull during heavy front-axle understeer (`0.65` -> floor `0.35`).
 pub const UNDERSTEER_MAX_ATTEN: f32 = 0.65;
+
+// ── Auto car adjust (drivetrain-adaptive assist strength) ───────────────────────────────
+
+/// Strength multiplier for rear-wheel drive when Auto car adjust is enabled (baseline `1.0`).
+pub const AUTO_CAR_RWD_FACTOR: f32 = 1.0;
+/// Strength multiplier for front-wheel drive when Auto car adjust is enabled.
+pub const AUTO_CAR_FWD_FACTOR: f32 = 0.75;
+/// Strength multiplier floor for all-wheel drive at shallow drift angles.
+pub const AUTO_CAR_AWD_FLOOR: f32 = 0.85;
+/// Drift angle (degrees) below which AWD uses [`AUTO_CAR_AWD_FLOOR`].
+pub const AUTO_CAR_AWD_ANGLE_LO_DEG: f32 = 12.0;
+/// Drift angle (degrees) above which AWD uses full (`1.0`) strength.
+pub const AUTO_CAR_AWD_ANGLE_HI_DEG: f32 = 35.0;
+/// Maximum AWD adaptation slew rate (fraction of full strength per second).
+pub const AUTO_CAR_AWD_RATE_PER_S: f32 = 1.5;
 
 /// Minimum drift-regime column inertia `J_drift` (`wheel_weight = 0%`).
 pub const INERTIA_MIN: f32 = 0.0020;

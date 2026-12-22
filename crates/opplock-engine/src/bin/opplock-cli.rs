@@ -35,7 +35,7 @@ fn parse_pacing(s: &str) -> Result<PacingMode, String> {
         "balanced" => Ok(PacingMode::Balanced),
         "ultra" => Ok(PacingMode::Ultra),
         other => Err(format!(
-            "invalid --pacing value `{other}` (expected: eco | balanced | ultra)"
+            "valor inválido para --pacing `{other}` (esperado: eco | balanced | ultra)"
         )),
     }
 }
@@ -65,36 +65,36 @@ fn parse_args() -> Result<CliArgs, String> {
             "--hz" => {
                 let val = args
                     .next()
-                    .ok_or_else(|| "--hz requires a value (60|125|250|500)".to_string())?;
+                    .ok_or_else(|| "--hz requer um valor (60|125|250|500)".to_string())?;
                 let raw = val
                     .parse::<u16>()
-                    .map_err(|_| format!("invalid --hz value `{val}`"))?;
+                    .map_err(|_| format!("valor inválido para --hz `{val}`"))?;
                 parsed.hz = Some(snap_control_hz(raw));
             }
             "--pacing" => {
                 let val = args
                     .next()
-                    .ok_or_else(|| "--pacing requires a value (eco|balanced|ultra)".to_string())?;
+                    .ok_or_else(|| "--pacing requer um valor (eco|balanced|ultra)".to_string())?;
                 parsed.pacing = Some(parse_pacing(&val)?);
             }
             "--port" => {
                 let val = args
                     .next()
-                    .ok_or_else(|| "--port requires a UDP port number".to_string())?;
+                    .ok_or_else(|| "--port requer um número de porta UDP".to_string())?;
                 let port = val
                     .parse::<u16>()
-                    .map_err(|_| format!("invalid --port value `{val}`"))?;
+                    .map_err(|_| format!("valor inválido para --port `{val}`"))?;
                 parsed.port = Some(port);
             }
             "--duration" => {
                 let val = args
                     .next()
-                    .ok_or_else(|| "--duration requires seconds (e.g. 5)".to_string())?;
+                    .ok_or_else(|| "--duration requer segundos (ex.: 5)".to_string())?;
                 let secs = val
                     .parse::<f64>()
-                    .map_err(|_| format!("invalid --duration value `{val}`"))?;
+                    .map_err(|_| format!("valor inválido para --duration `{val}`"))?;
                 if !secs.is_finite() || secs <= 0.0 {
-                    return Err("--duration must be > 0".to_string());
+                    return Err("--duration deve ser > 0".to_string());
                 }
                 parsed.duration_s = Some(secs);
             }
@@ -107,7 +107,7 @@ fn parse_args() -> Result<CliArgs, String> {
                     parsed.debug_dump = Some(PathBuf::from("opplock_debug.csv"));
                 }
             }
-            unknown => return Err(format!("unknown argument `{unknown}` (use --help)")),
+            unknown => return Err(format!("argumento desconhecido `{unknown}` (use --help)")),
         }
     }
 
@@ -117,20 +117,20 @@ fn parse_args() -> Result<CliArgs, String> {
 fn print_help() {
     println!(
         "opplock-cli v{}\n\
-         Headless real-time runner & pacing profiler for OppLock\n\n\
-         USAGE:\n\
-         \topplock-cli [OPTIONS]\n\n\
-         OPTIONS:\n\
-         \t--dry-run                Skip ViGEmBus, HidHide, and physical pad access\n\
-         \t--synthetic              Generate 60 Hz synthetic Forza UDP drift telemetry\n\
-         \t--hz <60|125|250|500>    Control loop rate in Hz (default: 250)\n\
-         \t--pacing <mode>          Timer precision: eco | balanced | ultra (default: ultra)\n\
-         \t--port <u16>             UDP telemetry listening port (default: 21337)\n\
-         \t--duration <seconds>     Run for N seconds and print jitter summary\n\
-         \t--debug-dump [path]      Write per-tick FFB telemetry CSV (default: opplock_debug.csv)\n\
-         \t--check-drivers          Probe ViGEmBus & HidHide installation and exit\n\
-         \t--heal-usb-only          Cycle physical USB gamepad ports and exit (Admin)\n\
-         \t-h, --help               Print this help text",
+         Executor em tempo real e criador de perfil de pacing do OppLock\n\n\
+         USO:\n\
+         \topplock-cli [OPÇÕES]\n\n\
+         OPÇÕES:\n\
+         \t--dry-run                Ignora ViGEmBus, HidHide e o controle físico\n\
+         \t--synthetic              Gera telemetria UDP sintética de drift a 60 Hz\n\
+         \t--hz <60|125|250|500>    Taxa do loop de controle em Hz (padrão: 250)\n\
+         \t--pacing <modo>          Precisão do timer: eco | balanced | ultra (padrão: ultra)\n\
+         \t--port <u16>             Porta UDP da telemetria (padrão: 20777)\n\
+         \t--duration <segundos>    Executa por N segundos e imprime o resumo de jitter\n\
+         \t--debug-dump [caminho]   Grava CSV de telemetria FFB por tick (padrão: opplock_debug.csv)\n\
+         \t--check-drivers          Verifica a instalação do ViGEmBus e HidHide e sai\n\
+         \t--heal-usb-only          Cicla as portas USB dos controles e sai (Admin)\n\
+         \t-h, --help               Mostra esta ajuda",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -139,7 +139,7 @@ fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
         Err(msg) => {
-            eprintln!("error: {msg}");
+            eprintln!("erro: {msg}");
             return ExitCode::from(2);
         }
     };
@@ -152,19 +152,19 @@ fn main() -> ExitCode {
     if args.check_drivers {
         let report = probe_drivers();
         println!(
-            "Elevated (Admin): {}",
-            if is_process_elevated() { "yes" } else { "no" }
+            "Elevado (Admin): {}",
+            if is_process_elevated() { "sim" } else { "não" }
         );
         println!(
-            "ViGEmBus: installed={} version={} service={}",
+            "ViGEmBus: instalado={} versão={} serviço={}",
             report.vigem.installed,
-            report.vigem.version.as_deref().unwrap_or("unknown"),
+            report.vigem.version.as_deref().unwrap_or("desconhecida"),
             report.vigem.service_present
         );
         println!(
-            "HidHide:  installed={} version={} device_link={}",
+            "HidHide:  instalado={} versão={} device_link={}",
             report.hidhide.installed,
-            report.hidhide.version.as_deref().unwrap_or("unknown"),
+            report.hidhide.version.as_deref().unwrap_or("desconhecida"),
             report.hidhide.device_link_present
         );
         return ExitCode::SUCCESS;
@@ -174,11 +174,11 @@ fn main() -> ExitCode {
         match run_usb_heal_only(None) {
             Ok(summary) => {
                 println!(
-                    "USB heal complete: cycled={} skipped_non_usb={} failed={}",
+                    "Ciclagem USB concluída: ciclados={} ignorados_não_usb={} falhas={}",
                     summary.cycled, summary.skipped_non_usb, summary.failed
                 );
                 for err in &summary.errors {
-                    eprintln!("  warn: {err}");
+                    eprintln!("  aviso: {err}");
                 }
                 return if summary.failed == 0 {
                     ExitCode::SUCCESS
@@ -187,7 +187,7 @@ fn main() -> ExitCode {
                 };
             }
             Err(err) => {
-                eprintln!("USB heal failed: {err}");
+                eprintln!("Falha na ciclagem USB: {err}");
                 return ExitCode::FAILURE;
             }
         }
@@ -199,19 +199,15 @@ fn main() -> ExitCode {
     } else {
         load_settings(&state_dir)
     };
-    if let Some(hz) = args.hz {
-        cfg.control_hz = hz;
-    }
-    if let Some(pacing) = args.pacing {
-        cfg.pacing_mode = pacing;
-    }
     if let Some(port) = args.port {
         cfg.udp_port = port;
     }
-    if args.debug_dump.is_some() {
-        cfg.debug_csv = true;
-    }
     cfg.sanitize();
+
+    let effective_hz = args
+        .hz
+        .unwrap_or(opplock_core::constants::DEFAULT_CONTROL_HZ);
+    let effective_pacing = args.pacing.unwrap_or(PacingMode::Ultra);
 
     let mut engine = match EngineHandle::start(EngineOptions {
         config: cfg.clone(),
@@ -226,10 +222,12 @@ fn main() -> ExitCode {
         udp_port_override: None,
         debug_csv_path: args.debug_dump.clone(),
         auto_heal: false,
+        control_hz: args.hz,
+        pacing_mode: args.pacing,
     }) {
         Ok(h) => h,
         Err(err) => {
-            eprintln!("failed to start OppLock engine: {err}");
+            eprintln!("falha ao iniciar o motor do OppLock: {err}");
             return ExitCode::FAILURE;
         }
     };
@@ -245,10 +243,10 @@ fn main() -> ExitCode {
     }
 
     println!(
-        "opplock-cli v{} running | {} Hz | pacing={} | udp_port={} | dry_run={} | synthetic={}",
+        "opplock-cli v{} em execução | {} Hz | pacing={} | porta_udp={} | dry_run={} | synthetic={}",
         env!("CARGO_PKG_VERSION"),
-        cfg.control_hz,
-        cfg.pacing_mode.label(),
+        effective_hz,
+        effective_pacing.label(),
         engine.active_udp_port(),
         args.dry_run,
         args.synthetic,
@@ -273,9 +271,9 @@ fn main() -> ExitCode {
     let compute = snap.compute_hist;
     let jitter = snap.jitter_hist;
 
-    println!("\n--- OppLock Real-Time Pacing Summary ({elapsed_s:.2} s) ---");
+    println!("\n--- Resumo de Pacing em Tempo Real do OppLock ({elapsed_s:.2} s) ---");
     println!(
-        "Ticks: {} (target {} Hz, actual {:.1} Hz) | Dropped: {} | UDP pkts: {} | Dropped events: {}",
+        "Ticks: {} (alvo {} Hz, real {:.1} Hz) | Perdidos: {} | Pacotes UDP: {} | Eventos perdidos: {}",
         snap.tick_count,
         snap.target_hz,
         snap.actual_hz,
@@ -284,7 +282,7 @@ fn main() -> ExitCode {
         snap.dropped_events,
     );
     println!(
-        "Compute (us): p50={:.1}  p99={:.1}  p99.9={:.1}  max={:.1}",
+        "Cálculo (us): p50={:.1}  p99={:.1}  p99.9={:.1}  max={:.1}",
         compute.p50_ns() as f64 / 1_000.0,
         compute.p99_ns() as f64 / 1_000.0,
         compute.p999_ns() as f64 / 1_000.0,
@@ -299,7 +297,7 @@ fn main() -> ExitCode {
     );
     if !snap.car_name.is_empty() {
         println!(
-            "Telemetry: car=\"{}\" speed={:.1} km/h wheel_theta={:.3} tau_caster={:.2}",
+            "Telemetria: carro=\"{}\" velocidade={:.1} km/h wheel_theta={:.3} tau_caster={:.2}",
             snap.car_name.as_str(),
             snap.speed_kmh,
             snap.wheel_theta,

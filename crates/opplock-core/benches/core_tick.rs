@@ -5,8 +5,8 @@ use opplock_core::constants::{
     OFF_VELOCITY_X, OFF_VELOCITY_Z, XINPUT_A,
 };
 use opplock_core::{
-    ActiveConfig, ButtonRouter, DriftTracker, GameTelemetryState, RawGamepadInput, Telemetry,
-    TriggerHaptics, VirtualFfbWheel, normalize_stick_i16, parse_forza_dash,
+    ActiveConfig, ButtonRouter, DriftTracker, Drivetrain, GameTelemetryState, RawGamepadInput,
+    Telemetry, TriggerHaptics, VirtualFfbWheel, normalize_stick_i16, parse_forza_dash,
 };
 
 fn sample_packet() -> [u8; FORZA_DASH_MIN_BYTES] {
@@ -42,6 +42,7 @@ fn bench_core_tick(c: &mut Criterion) {
             black_box(wheel.update(
                 black_box(0.25),
                 black_box(&tm),
+                Drivetrain::Unknown,
                 true,
                 black_box(&cfg),
                 0.004,
@@ -70,6 +71,7 @@ fn bench_core_tick(c: &mut Criterion) {
             let (steer_x, _diag) = wheel.update(
                 stick_x,
                 &frame.telemetry,
+                frame.engine.drivetrain,
                 frame.is_alive(now_ns),
                 black_box(&cfg),
                 0.004,

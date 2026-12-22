@@ -19,11 +19,7 @@ fn temp_state_dir(tag: &str) -> PathBuf {
 #[test]
 fn synthetic_250hz_ultra_pacing_meets_zero_drops_and_sub_500us_p999() {
     let dir = temp_state_dir("pacing_250hz");
-    let cfg = AppConfig {
-        control_hz: 250,
-        pacing_mode: PacingMode::Ultra,
-        ..AppConfig::default()
-    };
+    let cfg = AppConfig::default();
 
     let mut engine = EngineHandle::start(EngineOptions {
         config: cfg,
@@ -34,6 +30,8 @@ fn synthetic_250hz_ultra_pacing_meets_zero_drops_and_sub_500us_p999() {
         udp_port_override: Some(0),
         debug_csv_path: None,
         auto_heal: false,
+        control_hz: None,
+        pacing_mode: None,
     })
     .expect("start engine");
 
@@ -84,11 +82,7 @@ fn synthetic_250hz_ultra_pacing_meets_zero_drops_and_sub_500us_p999() {
 #[test]
 fn live_hz_and_pacing_mode_switching_without_restart() {
     let dir = temp_state_dir("live_switch");
-    let mut cfg = AppConfig {
-        control_hz: 250,
-        pacing_mode: PacingMode::Ultra,
-        ..AppConfig::default()
-    };
+    let mut cfg = AppConfig::default();
 
     let mut engine = EngineHandle::start(EngineOptions {
         config: cfg.clone(),
@@ -99,6 +93,8 @@ fn live_hz_and_pacing_mode_switching_without_restart() {
         udp_port_override: Some(0),
         debug_csv_path: None,
         auto_heal: false,
+        control_hz: None,
+        pacing_mode: None,
     })
     .expect("start engine");
 
@@ -132,14 +128,19 @@ fn live_hz_and_pacing_mode_switching_without_restart() {
     assert_eq!(s2.target_hz, 125);
     assert_eq!(s2.pacing_mode, PacingMode::Eco);
 
-    // Also verify apply_config updates live timing and enabled state cleanly.
-    cfg.control_hz = 250;
-    cfg.pacing_mode = PacingMode::Ultra;
+    // Also verify apply_config updates enabled state cleanly without disturbing loop timing.
     cfg.enabled = false;
     engine.apply_config(cfg).expect("apply_config");
-    let s3 = wait_for(&mut engine, 250, PacingMode::Ultra);
-    assert_eq!(s3.target_hz, 250);
-    assert_eq!(s3.pacing_mode, PacingMode::Ultra);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let s3 = loop {
+        let s = engine.snapshot();
+        if !s.enabled || Instant::now() >= deadline {
+            break s;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(s3.target_hz, 125);
+    assert_eq!(s3.pacing_mode, PacingMode::Eco);
     assert!(!s3.enabled);
 
     engine.shutdown();

@@ -125,18 +125,6 @@ impl IoState {
         }
     }
 
-    fn set_debug_csv(&mut self, enabled: bool, path: Option<PathBuf>) {
-        if let Some(mut existing) = self.csv_writer.take() {
-            let _ = existing.flush();
-        }
-        if enabled {
-            let target = path.unwrap_or_else(|| self.state_dir.join("debug_trace.csv"));
-            if let Ok(writer) = open_csv_writer(&target) {
-                self.csv_writer = Some(writer);
-            }
-        }
-    }
-
     fn flush_writers(&mut self) {
         if let Some(w) = &mut self.log_writer {
             let _ = w.flush();
@@ -264,9 +252,6 @@ pub fn spawn_io_worker(mut cfg: IoWorkerConfig) -> std::io::Result<JoinHandle<()
                                 state.last_odo_flush_ns = cfg.clock.now_ns();
                             }
                         }
-                        IoCmd::SetDebugCsv { enabled, path } => {
-                            state.set_debug_csv(enabled, path);
-                        }
                         IoCmd::Flush => {
                             drain_ring(&mut cfg.control_events, &mut state);
                             drain_ring(&mut cfg.udp_events, &mut state);
@@ -326,24 +311,75 @@ mod tests {
     fn settings_roundtrip_and_sanitization() {
         let dir = temp_test_dir("settings");
         let mut cfg = AppConfig {
-            control_hz: 500,
-            pacing_mode: PacingMode::Balanced,
+            udp_port: 20778,
+            rumble_strength: 65.0,
+            auto_car_adjust: false,
+            carx_override: true,
             odometer_m: 1234.5,
             ..AppConfig::default()
         };
         cfg.tuning.self_align = 72.0;
+        // Hidden advanced dynamics are locked back to tuned defaults on sanitize.
+        cfg.tuning.wheel_weight = 99.0;
+        cfg.tuning.game_dz = 0.0;
+        cfg.sanitize();
 
         save_settings(&dir, &cfg).expect("save settings");
         let loaded = load_settings(&dir);
-        assert_eq!(loaded.control_hz, 500);
-        assert_eq!(loaded.pacing_mode, PacingMode::Balanced);
+        assert_eq!(loaded.udp_port, 20778);
+        assert!((loaded.rumble_strength - 65.0).abs() < 1e-6);
+        assert!(!loaded.auto_car_adjust);
+        assert!(loaded.carx_override);
         assert!((loaded.odometer_m - 1234.5).abs() < 1e-6);
         assert!((loaded.tuning.self_align - 72.0).abs() < 1e-6);
+        assert!((loaded.tuning.wheel_weight - 40.0).abs() < 1e-6);
+        assert!((loaded.tuning.game_dz - 24.0).abs() < 1e-6);
 
         // Corrupted file falls back gracefully to default.
         fs::write(dir.join(SETTINGS_FILE), "{not valid json").unwrap();
         let fallback = load_settings(&dir);
-        assert_eq!(fallback.control_hz, AppConfig::default().control_hz);
+        assert_eq!(fallback.udp_port, AppConfig::default().udp_port);
+
+        // Legacy settings.json (old schema with extra keys) migrates recognized fields.
+        fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{
+                "enabled": false,
+                "udp_port": 21337,
+                "rumble": false,
+                "rumble_strength": 40.0,
+                "trigger_haptics": true,
+                "auto_hide": false,
+                "input_backend": "Hid",
+                "theme": "Light",
+                "language": "en",
+                "presets": [{"name": "Balanced", "tuning": {"self_align": 10.0}}],
+                "tuning": {
+                    "self_align": 66.0,
+                    "yaw_damping": 55.0,
+                    "steer_expo": 1.7,
+                    "driver_grip": 90.0,
+                    "min_speed": 22.0,
+                    "wheel_weight": 99.0,
+                    "lead_time_ms": 120.0
+                }
+            }"#,
+        )
+        .unwrap();
+        let migrated = load_settings(&dir);
+        assert!(!migrated.enabled);
+        assert_eq!(migrated.udp_port, 21337);
+        assert!(!migrated.rumble);
+        assert!((migrated.rumble_strength - 40.0).abs() < 1e-6);
+        assert!(migrated.auto_car_adjust);
+        assert!(!migrated.carx_override);
+        assert!((migrated.tuning.self_align - 66.0).abs() < 1e-6);
+        assert!((migrated.tuning.yaw_damping - 55.0).abs() < 1e-6);
+        assert!((migrated.tuning.steer_expo - 1.7).abs() < 1e-6);
+        assert!((migrated.tuning.driver_grip - 90.0).abs() < 1e-6);
+        assert!((migrated.tuning.min_speed - 22.0).abs() < 1e-6);
+        assert!((migrated.tuning.wheel_weight - 40.0).abs() < 1e-6);
+        assert!((migrated.tuning.lead_time_ms - 55.0).abs() < 1e-6);
 
         let _ = fs::remove_dir_all(&dir);
     }
