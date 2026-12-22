@@ -1,0 +1,79 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/opplock-core",
+    "crates/opplock-win",
+    "crates/opplock-engine",
+    "crates/opplock-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/atluciano/OppLock"
+
+[workspace.dependencies]
+opplock-core = { path = "crates/opplock-core" }
+opplock-win = { path = "crates/opplock-win" }
+opplock-engine = { path = "crates/opplock-engine" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rustc-hash = "2.1"
+crossbeam-utils = "0.8"
+triple_buffer = "8"
+rtrb = "0.3"
+ctrlc = "3.4"
+eframe = "0.32"
+criterion = { version = "0.5", default-features = false }
+vigem-client = { version = "0.1.4", features = ["unstable_xtarget_notification"] }
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
+windows = { version = "0.58", features = [
+    "Foundation_Collections",
+    "Gaming_Input",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_Properties",
+] }
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+struct_excessive_bools = "allow"
+suboptimal_flops = "allow"
+too_many_lines = "allow"
+float_cmp = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+# Keep unwind so RAII HidHideGuard::drop() and the custom panic hook always
+# restore the user's controller visibility on unexpected panics.
+panic = "unwind"

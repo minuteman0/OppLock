@@ -1,0 +1,19 @@
+[package]
+name = "opplock-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "opplock"
+path = "src/main.rs"
+
+[dependencies]
+opplock-core.workspace = true
+opplock-engine.workspace = true
+eframe.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "opplock-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+opplock-core.workspace = true
+opplock-win.workspace = true
+crossbeam-utils.workspace = true
+ctrlc.workspace = true
+rtrb.workspace = true
+serde_json.workspace = true
+triple_buffer.workspace = true
+
+[[bin]]
+name = "opplock-cli"
+path = "src/bin/opplock-cli.rs"
+
+[lints]
+workspace = true
