@@ -310,6 +310,71 @@ pub fn paint_gear_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
     }
 }
 
+/// Desenha um ícone de pasta vetorial centralizado em `rect`.
+pub fn paint_folder_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let w = rect.width() * 0.62;
+    let h = rect.height() * 0.44;
+    let left = c.x - w * 0.5;
+    let right = c.x + w * 0.5;
+    let top = c.y - h * 0.55;
+    let bottom = c.y + h * 0.55;
+    let s = stroke(1.6, color);
+
+    let p1 = Pos2::new(left, bottom);
+    let p2 = Pos2::new(left, top);
+    let p3 = Pos2::new(left + w * 0.34, top);
+    let p4 = Pos2::new(left + w * 0.42, top + h * 0.20);
+    let p5 = Pos2::new(right, top + h * 0.20);
+    let p6 = Pos2::new(right, bottom);
+    for (a, b) in [(p1, p2), (p2, p3), (p3, p4), (p4, p5), (p5, p6), (p6, p1)] {
+        painter.line_segment([a, b], s);
+    }
+    painter.line_segment(
+        [
+            Pos2::new(left + 3.0, top + h * 0.46),
+            Pos2::new(right - 3.0, top + h * 0.46),
+        ],
+        stroke(1.2, color),
+    );
+}
+
+/// Desenha um ícone de disquete vetorial centralizado em `rect`.
+pub fn paint_floppy_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let w = rect.width() * 0.58;
+    let h = rect.height() * 0.58;
+    let left = c.x - w * 0.5;
+    let right = c.x + w * 0.5;
+    let top = c.y - h * 0.5;
+    let bottom = c.y + h * 0.5;
+    let cut = w * 0.22;
+    let s = stroke(1.6, color);
+
+    let pts = [
+        Pos2::new(left, top),
+        Pos2::new(right - cut, top),
+        Pos2::new(right, top + cut),
+        Pos2::new(right, bottom),
+        Pos2::new(left, bottom),
+    ];
+    for i in 0..pts.len() {
+        painter.line_segment([pts[i], pts[(i + 1) % pts.len()]], s);
+    }
+
+    let top_label = Rect::from_min_max(
+        Pos2::new(left + w * 0.24, top),
+        Pos2::new(right - cut * 0.9, top + h * 0.34),
+    );
+    painter.rect_stroke(top_label, CornerRadius::same(1), s, StrokeKind::Inside);
+
+    let bottom_label = Rect::from_min_max(
+        Pos2::new(left + w * 0.20, top + h * 0.58),
+        Pos2::new(right - w * 0.20, bottom),
+    );
+    painter.rect_stroke(bottom_label, CornerRadius::same(1), s, StrokeKind::Inside);
+}
+
 /// Botão de navegação lateral para a janela de Configurações.
 pub fn nav_item(ui: &mut Ui, p: &Palette, selected: bool, label: &str) -> Response {
     let width = ui.available_width();

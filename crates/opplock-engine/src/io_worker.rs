@@ -346,7 +346,9 @@ mod tests {
         fs::write(dir.join(SETTINGS_FILE), "{not valid json").unwrap();
         let fallback = load_settings(&dir);
         assert_eq!(fallback.udp_port, AppConfig::default().udp_port);
-        assert_eq!(fallback.tuning.counter_gain, 54.0);
+        assert_eq!(fallback.tuning.counter_gain, 0.0);
+        assert!(!fallback.auto_car_adjust);
+        assert!(fallback.carx_override);
 
         // Old revamp settings.json migrates recognized fields and resets the tuning
         // names/ranges that changed to the FH5-assist defaults (keeping min_speed).
@@ -380,14 +382,14 @@ mod tests {
         assert_eq!(migrated.udp_port, 21337);
         assert!(!migrated.rumble);
         assert!((migrated.rumble_strength - 40.0).abs() < 1e-6);
-        assert!(migrated.auto_car_adjust);
-        assert!(!migrated.carx_override);
+        assert!(!migrated.auto_car_adjust);
+        assert!(migrated.carx_override);
         assert_eq!(migrated.car_last_kind, opplock_core::CarKind::Rwd);
         assert_eq!(migrated.car_strength.rwd, 45.0);
-        assert!((migrated.tuning.counter_gain - 54.0).abs() < 1e-6);
-        assert!((migrated.tuning.gyro - 0.375).abs() < 1e-6);
+        assert!((migrated.tuning.counter_gain - 0.0).abs() < 1e-6);
+        assert!((migrated.tuning.gyro - 0.75).abs() < 1e-6);
         assert!((migrated.tuning.steer_curve - 2.0).abs() < 1e-6);
-        assert!((migrated.tuning.reaction - 0.5).abs() < 1e-6);
+        assert!((migrated.tuning.reaction - 1.0).abs() < 1e-6);
         assert!((migrated.tuning.min_speed - 22.0).abs() < 1e-6);
 
         let _ = fs::remove_dir_all(&dir);

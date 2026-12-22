@@ -16,11 +16,11 @@ use opplock_core::{
     ActiveConfig, AppConfig, ButtonRouter, CarCatalog, CarKind, CarStrength, DriftInput,
     DriftTracker, Drivetrain, FfbTelemetry, FfbTuning, GameTelemetryState, GamepadReport,
     HAPTICS_FLAG_PAD_CONNECTED, HAPTICS_FLAG_RUMBLE_ENABLED, HAPTICS_FLAG_TRIGGERS_ENABLED,
-    HapticBackend, HapticsCommand, HapticsShaper, PacingMode, RawGamepadInput, ShapedHaptics,
-    SharedPadPolicy, Telemetry, TriggerHaptics, VirtualFfbWheel, apply_game_deadzone, class_name,
-    drivetrain_name, gain_from_shown, is_formula_drift_ordinal, name_contains_formula_drift,
-    normalize_stick_i16, pack_haptics, parse_forza_dash, quantize_motor_u8, shown_from_gain,
-    snap_control_hz, steer_to_i16, unpack_haptics,
+    HapticBackend, HapticsCommand, HapticsShaper, PacingMode, PresetConfig, RawGamepadInput,
+    ShapedHaptics, SharedPadPolicy, Telemetry, TriggerHaptics, VirtualFfbWheel,
+    apply_game_deadzone, class_name, drivetrain_name, gain_from_shown, is_formula_drift_ordinal,
+    name_contains_formula_drift, normalize_stick_i16, pack_haptics, parse_forza_dash,
+    quantize_motor_u8, shown_from_gain, snap_control_hz, steer_to_i16, unpack_haptics,
 };
 
 fn build_dash_packet(
@@ -60,6 +60,28 @@ fn build_dash_packet(
     pkt[OFF_HANDBRAKE] = 0;
     pkt[OFF_GEAR] = 3;
     pkt
+}
+
+fn baseline_tuning() -> FfbTuning {
+    FfbTuning {
+        counter_gain: 54.0,
+        gyro: 0.375,
+        steer_curve: 2.0,
+        reaction: 0.5,
+        min_speed: 10.0,
+    }
+}
+
+fn baseline_active() -> ActiveConfig {
+    ActiveConfig::from_tuning(
+        baseline_tuning(),
+        true,
+        true,
+        100.0,
+        SharedPadPolicy::SteerOnly,
+        0,
+        false,
+    )
 }
 
 fn run_assist(
@@ -137,7 +159,7 @@ fn assist_countersteers_in_slide_and_scales_with_gain_and_brake() {
     };
 
     // Hands-off slide: automatic countersteer points opposite the sideslip.
-    let cfg_default = ActiveConfig::default();
+    let cfg_default = baseline_active();
     let mut wheel = VirtualFfbWheel::new();
     let (out, diag) = run_assist(
         &mut wheel,
@@ -159,7 +181,7 @@ fn assist_countersteers_in_slide_and_scales_with_gain_and_brake() {
     let cfg_high = ActiveConfig::from_tuning(
         FfbTuning {
             counter_gain: 120.0,
-            ..FfbTuning::default()
+            ..baseline_tuning()
         },
         true,
         true,
@@ -188,7 +210,7 @@ fn assist_countersteers_in_slide_and_scales_with_gain_and_brake() {
         FfbTuning {
             counter_gain: 0.0,
             gyro: 0.0,
-            ..FfbTuning::default()
+            ..baseline_tuning()
         },
         true,
         true,
@@ -243,7 +265,7 @@ fn assist_countersteers_in_slide_and_scales_with_gain_and_brake() {
 
 #[test]
 fn assist_speed_gate_uses_fh5_assist_ramp_and_min_speed() {
-    let cfg = ActiveConfig::default(); // min_speed = 10 km/h
+    let cfg = baseline_active(); // min_speed = 10 km/h
     let mut wheel = VirtualFfbWheel::new();
 
     // 18 km/h with min_speed 10 and 25 km/h ramp -> gate 0.32.
@@ -432,8 +454,8 @@ fn assist_carx_override_takes_over_in_slide() {
         yaw_rate: 0.0,
         ..Telemetry::default()
     };
-    let cfg_off = ActiveConfig::default();
-    let cfg_on = ActiveConfig::default().with_assist_modes(false, true);
+    let cfg_off = baseline_active();
+    let cfg_on = baseline_active().with_assist_modes(false, true);
 
     // Stick held INTO the slide (+0.85) while countersteer wants negative.
     let mut wheel_off = VirtualFfbWheel::new();
@@ -499,7 +521,7 @@ fn assist_auto_car_adjust_uses_kind_strength_and_awd_adaptation() {
         ..Telemetry::default()
     };
     let cfg_auto = ActiveConfig::default().with_assist_modes(true, false);
-    let cfg_off = ActiveConfig::default().with_assist_modes(false, false);
+    let cfg_off = baseline_active().with_assist_modes(false, false);
 
     let counter_for = |cfg: &ActiveConfig, kind: CarKind, tm: &Telemetry| -> f32 {
         let mut wheel = VirtualFfbWheel::new();
@@ -904,16 +926,16 @@ fn config_layout_sanitization_modes_and_catalog() {
     assert_eq!(size_of::<ActiveConfig>(), 64);
     assert_eq!(align_of::<ActiveConfig>(), 64);
 
-    // Defaults match the FH5 assist values.
+    // Defaults match the user-requested configuration.
     let def = AppConfig::default();
     assert_eq!(def.udp_port, 20777);
-    assert_eq!(def.tuning.counter_gain, 54.0);
-    assert_eq!(def.tuning.gyro, 0.375);
+    assert_eq!(def.tuning.counter_gain, 0.0);
+    assert_eq!(def.tuning.gyro, 0.75);
     assert_eq!(def.tuning.steer_curve, 2.0);
-    assert_eq!(def.tuning.reaction, 0.5);
-    assert_eq!(def.tuning.min_speed, 10.0);
-    assert!(def.auto_car_adjust);
-    assert!(!def.carx_override);
+    assert_eq!(def.tuning.reaction, 1.0);
+    assert_eq!(def.tuning.min_speed, 0.0);
+    assert!(!def.auto_car_adjust);
+    assert!(def.carx_override);
     assert_eq!(def.car_last_kind, CarKind::Rwd);
     assert_eq!(def.car_strength.rwd, 45.0);
     assert_eq!(def.car_strength.fwd, 40.0);
@@ -1023,6 +1045,88 @@ fn config_layout_sanitization_modes_and_catalog() {
     assert_eq!(drivetrain_name(1), "RWD");
     assert_eq!(drivetrain_name(2), "AWD");
     assert_eq!(drivetrain_name(0), "FWD");
+}
+
+#[test]
+fn preset_config_captures_visible_settings_and_roundtrips_json() {
+    // Default preset mirrors the program's main-screen defaults.
+    let default_preset = PresetConfig::default();
+    assert!(default_preset.enabled);
+    assert!(!default_preset.auto_car_adjust);
+    assert!(default_preset.carx_override);
+    assert_eq!(default_preset.tuning, FfbTuning::default());
+    assert_eq!(default_preset.car_strength, CarStrength::default());
+    assert_eq!(default_preset.car_last_kind, CarKind::Rwd);
+
+    // Build a config with visible changes plus infrastructure settings that presets must not touch.
+    let mut cfg = AppConfig {
+        enabled: false,
+        udp_port: 20778,
+        rumble: false,
+        rumble_strength: 35.0,
+        auto_car_adjust: true,
+        carx_override: false,
+        odometer_m: 1234.5,
+        ..AppConfig::default()
+    };
+    cfg.tuning = FfbTuning {
+        counter_gain: 90.0,
+        gyro: 0.8,
+        steer_curve: 3.0,
+        reaction: 0.2,
+        min_speed: 25.0,
+    };
+    cfg.car_strength.rwd = 48.0;
+    cfg.car_last_kind = CarKind::FormulaDrift;
+    cfg.sanitize();
+
+    let preset = PresetConfig::from_config(&cfg);
+    let json = preset.to_json_pretty().expect("serialize preset");
+    assert!(json.contains("\"auto_car_adjust\": true"));
+    assert!(json.contains("\"carx_override\": false"));
+    assert!(!json.contains("udp_port"));
+    assert!(!json.contains("rumble"));
+    assert!(!json.contains("odometer"));
+    let decoded = PresetConfig::from_json(&json).expect("deserialize preset");
+    assert_eq!(decoded, preset);
+
+    // Applying the preset restores all main-screen settings but preserves infrastructure.
+    let mut target = AppConfig::default();
+    preset.apply_to(&mut target);
+    assert!(!target.enabled);
+    assert!(target.auto_car_adjust);
+    assert!(!target.carx_override);
+    assert_eq!(target.tuning, cfg.tuning);
+    assert_eq!(target.car_strength, cfg.car_strength);
+    assert_eq!(target.car_last_kind, CarKind::FormulaDrift);
+    assert_eq!(target.udp_port, 20777);
+    assert!(target.rumble);
+    assert_eq!(target.rumble_strength, 100.0);
+    assert_eq!(target.odometer_m, 0.0);
+
+    // Partial/invalid JSON is repaired and missing fields fall back to preset defaults.
+    let partial = PresetConfig::from_json(
+        r#"{
+            "auto_car_adjust": true,
+            "tuning": {
+                "counter_gain": 999.0,
+                "gyro": -5.0,
+                "steer_curve": 10.0,
+                "reaction": 5.0,
+                "min_speed": 999.0
+            }
+        }"#,
+    )
+    .expect("partial preset");
+    assert!(partial.enabled);
+    assert!(partial.auto_car_adjust);
+    assert!(partial.carx_override);
+    assert_eq!(partial.tuning.counter_gain, 120.0);
+    assert_eq!(partial.tuning.gyro, 0.0);
+    assert_eq!(partial.tuning.steer_curve, 4.0);
+    assert_eq!(partial.tuning.reaction, 1.0);
+    assert_eq!(partial.tuning.min_speed, 100.0);
+    assert!(PresetConfig::from_json("{not json").is_err());
 }
 
 #[test]

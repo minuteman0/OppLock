@@ -21,18 +21,24 @@ O OppLock lê a telemetria oficial **UDP Data Out** do Forza e aplica uma reimpl
   - **Verde:** assistência ligada e recebendo telemetria do Forza.
 - **Engrenagem → menu dropdown:** **Configurações** e **Sobre**.
 - **Centro:** botão **Ativar assistência**.
-- **Ajustes na ordem (mesmos valores do FH5 assist):**
-  1. **Potência da assistência** (`0–100%`, ganho interno `0–120`, padrão **45%**) — força do contra-esterço automático.
-  2. **Centralização** (`0–100%`, ganho interno `0–1,5`, padrão **25%**) — amortecimento giroscópico da rotação.
+- **Ajustes na ordem (valores padrão do programa):**
+  1. **Potência da assistência** (`0–100%`, ganho interno `0–120`, padrão **0%**) — força do contra-esterço automático.
+  2. **Centralização** (`0–100%`, ganho interno `0–1,5`, padrão **50%**) — amortecimento giroscópico da rotação.
   3. **Curva de entrada** (`0,2–4,0`, padrão **2,0**) — curva do analógico aplicada apenas durante derrapagens.
-  4. **Resposta do volante** (`0–100%`, padrão **50%**) — suavização das suas correções no meio da derrapagem.
-  5. **Velocidade de ativação (km/h)** (`0–100`, padrão **10 km/h**) — abaixo disso o assistente é desligado; a ativação sobe em uma rampa de 25 km/h.
-  6. **Ajuste automático por carro** (padrão **ligado**) — potência por tipo de carro:
+  4. **Resposta do volante** (`0–100%`, padrão **100%**) — suavização das suas correções no meio da derrapagem.
+  5. **Velocidade de ativação (km/h)** (`0–100`, padrão **0 km/h**) — abaixo disso o assistente é desligado; a ativação sobe em uma rampa de 25 km/h.
+  6. **Ajuste automático por carro** (padrão **desligado**) — potência por tipo de carro:
      RWD `45%`, FWD `40%`, AWD `40%` e Formula Drift `30%`, com margem de `±5%`;
      no AWD a força varia suavemente de `75%` a `100%` conforme o ângulo da derrapagem.
-  7. **Contra-esterço soberano** (padrão **desligado**) — em derrapagem, o contra-esterço
+  7. **Contra-esterço soberano** (padrão **ligado**) — em derrapagem, o contra-esterço
      automático assume o volante: ignora o analógico apontando para dentro da curva e não cede.
      Fora da derrapagem nada muda.
+- **Preset** (abaixo dos toggles): ícone de pasta carrega um arquivo `.json` de preset pelo
+  diálogo nativo do Windows; ícone de disquete salva a configuração atual. O preset guarda
+  todas as configurações visíveis na tela principal: Ativar assistência, os 5 sliders,
+  Ajuste automático por carro e Contra-esterço soberano (mais a memória interna por tipo
+  de carro usada pelo ajuste automático). Porta UDP, vibração, janela e odômetro não são
+  alterados ao carregar um preset.
 
 ### Valores fixos internos (não aparecem na tela)
 

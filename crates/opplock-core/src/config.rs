@@ -317,8 +317,8 @@ impl Default for AppConfig {
             udp_port: DEFAULT_UDP_PORT,
             rumble: true,
             rumble_strength: RUMBLE_STRENGTH_DEFAULT,
-            auto_car_adjust: true,
-            carx_override: false,
+            auto_car_adjust: false,
+            carx_override: true,
             tuning: FfbTuning::default(),
             car_strength: CarStrength::default(),
             car_last_kind: CarKind::Rwd,
@@ -367,6 +367,91 @@ impl AppConfig {
         .with_car_strengths(self.car_strength)
         .with_car_last_kind(self.car_last_kind)
         .with_trigger_haptics(false, 0.0)
+    }
+}
+
+/// Version of the preset file format written by the minimalist UI.
+pub const PRESET_VERSION: u32 = 1;
+
+/// Save/load preset payload containing every setting visible on the main screen.
+///
+/// Includes the master assist switch, the five tuning sliders, Auto car adjust,
+/// Countersteer override, and the hidden per-kind strength memory used by Auto car adjust.
+/// It intentionally excludes infrastructure settings (UDP port, vibration, window geometry).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PresetConfig {
+    pub version: u32,
+    pub enabled: bool,
+    pub auto_car_adjust: bool,
+    pub carx_override: bool,
+    pub tuning: FfbTuning,
+    pub car_strength: CarStrength,
+    pub car_last_kind: CarKind,
+}
+
+impl Default for PresetConfig {
+    fn default() -> Self {
+        Self {
+            version: PRESET_VERSION,
+            enabled: true,
+            auto_car_adjust: false,
+            carx_override: true,
+            tuning: FfbTuning::default(),
+            car_strength: CarStrength::default(),
+            car_last_kind: CarKind::Rwd,
+        }
+    }
+}
+
+impl PresetConfig {
+    /// Captures all main-screen settings from the current application config.
+    pub fn from_config(cfg: &AppConfig) -> Self {
+        Self {
+            version: PRESET_VERSION,
+            enabled: cfg.enabled,
+            auto_car_adjust: cfg.auto_car_adjust,
+            carx_override: cfg.carx_override,
+            tuning: cfg.tuning,
+            car_strength: cfg.car_strength,
+            car_last_kind: cfg.car_last_kind,
+        }
+    }
+
+    /// Applies this preset to `cfg`, preserving infrastructure settings (UDP port, vibration,
+    /// window geometry and odometer).
+    pub fn apply_to(&self, cfg: &mut AppConfig) {
+        cfg.enabled = self.enabled;
+        cfg.auto_car_adjust = self.auto_car_adjust;
+        cfg.carx_override = self.carx_override;
+        cfg.tuning = self.tuning;
+        cfg.car_strength = self.car_strength;
+        cfg.car_last_kind = self.car_last_kind;
+        cfg.sanitize();
+    }
+
+    /// Clamps and repairs all preset fields after loading from disk.
+    pub fn sanitize(&mut self) {
+        self.version = PRESET_VERSION;
+        self.tuning.sanitize();
+        self.car_strength.sanitize();
+        if !self.car_last_kind.is_known() {
+            self.car_last_kind = CarKind::Rwd;
+        }
+    }
+
+    /// Serializes this preset as pretty JSON after sanitizing its fields.
+    pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
+        let mut clean = *self;
+        clean.sanitize();
+        serde_json::to_string_pretty(&clean)
+    }
+
+    /// Parses and sanitizes a preset from JSON text.
+    pub fn from_json(raw: &str) -> Result<Self, serde_json::Error> {
+        let mut preset: Self = serde_json::from_str(raw)?;
+        preset.sanitize();
+        Ok(preset)
     }
 }
 
